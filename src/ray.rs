@@ -8,26 +8,26 @@ pub struct Ray {
 }
 
 impl Ray {
-    fn new(origin: Vec3, direction: Vec3) -> Self {
+    pub fn new(origin: Vec3, direction: Vec3) -> Self {
         Ray {
             origin: origin,
             direction: direction.normalize(),
         }
     }
 
-    fn origin(&self) -> Vec3 {
+    pub fn origin(&self) -> Vec3 {
         self.origin
     }
 
-    fn direction(&self) -> Vec3 {
+    pub fn direction(&self) -> Vec3 {
         self.direction
     }
 
-    fn at(&self, t: f32) -> Vec3 {
+    pub fn at(&self, t: f32) -> Vec3 {
         self.origin + (self.direction * t)
     }
 
-    fn transform(&self, m: Mat4) -> Ray {
+    pub fn transform(&self, m: Mat4) -> Ray {
         Ray {
             origin: m.transform_point3(self.origin),
             direction: m.transform_vector3(self.direction).normalize(),
