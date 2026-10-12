@@ -55,7 +55,8 @@ impl Camera {
         // point on the viewport this pixel looks through
         let p = self.lower_left + (s * self.viewport_u) + (t * self.viewport_v);
         // perspective: every ray leaves the eye
-        Ray::new(self.origin, p - self.origin)
+        // normalized so that t along a camera ray is a distance, which the scene's t range relies on
+        Ray::new(self.origin, (p - self.origin).normalize())
     }
 }
 
@@ -66,6 +67,8 @@ mod tests {
     const EPSILON: f32 = 1e-5;
 
     // compare a ray against an expected origin and (not necessarily normalized) direction
+    // the camera hands out unit directions, so this also checks the ray is normalized
+    #[track_caller]
     fn assert_ray(ray: &Ray, origin: Vec3, dir: Vec3) {
         let expected_dir = dir.normalize();
         assert!(

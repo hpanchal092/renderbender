@@ -1,4 +1,4 @@
-use crate::sphere::Color;
+use crate::material::Color;
 use std::fs::File;
 use std::io::BufWriter;
 
