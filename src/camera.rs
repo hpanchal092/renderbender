@@ -51,6 +51,21 @@ impl Camera {
         }
     }
 
+    // unit vector pointing to the right of the image
+    pub fn right(&self) -> Vec3 {
+        self.u
+    }
+
+    // unit vector pointing to the top of the image
+    pub fn up(&self) -> Vec3 {
+        self.v
+    }
+
+    // unit vector the camera looks along, from the eye towards the target
+    pub fn forward(&self) -> Vec3 {
+        -self.w
+    }
+
     pub fn ray(&self, s: f32, t: f32) -> Ray {
         // point on the viewport this pixel looks through
         let p = self.lower_left + (s * self.viewport_u) + (t * self.viewport_v);
@@ -190,5 +205,27 @@ mod tests {
         assert!(cam.w.dot(cam.u).abs() < EPSILON);
 
         assert!(cam.u.cross(cam.v).abs_diff_eq(cam.w, EPSILON));
+    }
+
+    #[test]
+    fn basis_accessors_match_view() {
+        // looking down -z with +y up: right is +x, up is +y, forward is -z
+        let cam = simple_camera(Vec3::new(1.0, 2.0, 3.0));
+        assert!(cam.right().abs_diff_eq(Vec3::X, EPSILON));
+        assert!(cam.up().abs_diff_eq(Vec3::Y, EPSILON));
+        assert!(cam.forward().abs_diff_eq(Vec3::NEG_Z, EPSILON));
+
+        // forward always points from the eye at the target, and matches the center ray
+        let eye = Vec3::new(3.0, 4.0, 5.0);
+        let target = Vec3::new(-1.0, 0.0, 2.0);
+        let cam = Camera::new(eye, target, Vec3::Y, 60.0, 16.0 / 9.0);
+        assert!(
+            cam.forward()
+                .abs_diff_eq((target - eye).normalize(), EPSILON)
+        );
+        assert!(
+            cam.forward()
+                .abs_diff_eq(cam.ray(0.5, 0.5).direction(), EPSILON)
+        );
     }
 }

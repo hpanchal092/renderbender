@@ -1,4 +1,4 @@
-use crate::material::Color;
+use crate::color::Color;
 use std::fs::File;
 use std::io::BufWriter;
 
@@ -10,12 +10,16 @@ pub struct Film {
 
 impl Film {
     pub fn new(width: u32, height: u32) -> Self {
-        let pixels = vec![Color { r: 0, g: 0, b: 0 }; width as usize * height as usize];
-        return Film {
+        assert!(
+            width > 0 && height > 0,
+            "film must be at least 1x1, got {width}x{height}"
+        );
+        let pixels = vec![Color::BLACK; width as usize * height as usize];
+        Film {
             width,
             height,
             pixels,
-        };
+        }
     }
 
     pub fn height(&self) -> u32 {
@@ -31,16 +35,21 @@ impl Film {
     }
 
     pub fn set_pixel(&mut self, x: u32, y: u32, color: Color) {
-        self.pixels[(x + y * self.width) as usize] = color;
+        // without the x check, an x past the end of a row would silently write into the next row
+        assert!(
+            x < self.width && y < self.height,
+            "pixel ({x}, {y}) is outside the {}x{} film",
+            self.width,
+            self.height
+        );
+        // index in usize so y * width can't overflow u32 on huge films
+        let i = y as usize * self.width as usize + x as usize;
+        self.pixels[i] = color;
     }
 
     pub fn save(&self, path: &str) {
         // lets go claudeee
-        let buf: Vec<u8> = self
-            .pixels
-            .iter()
-            .flat_map(|c| [c.r, c.g, c.b] as [u8; 3])
-            .collect();
+        let buf: Vec<u8> = self.pixels.iter().flat_map(|c| c.to_rgb8()).collect();
 
         // i cant be bothered rn so just panic if the path is bad
         let file = File::create(path).unwrap();
@@ -63,15 +72,9 @@ mod tests {
     use std::io::BufReader;
     use std::path::{Path, PathBuf};
 
-    const RED: Color = Color { r: 255, g: 0, b: 0 };
-    const GREEN: Color = Color { r: 0, g: 255, b: 0 };
-    const BLUE: Color = Color { r: 0, g: 0, b: 255 };
-    const WHITE: Color = Color {
-        r: 255,
-        g: 255,
-        b: 255,
-    };
-    const BLACK: Color = Color { r: 0, g: 0, b: 0 };
+    const RED: Color = Color::hex(0xff0000);
+    const GREEN: Color = Color::hex(0x00ff00);
+    const BLUE: Color = Color::hex(0x0000ff);
 
     // test images go in target/test-output so you can open them and look at them
     fn output_path(name: &str) -> PathBuf {
@@ -101,11 +104,7 @@ mod tests {
     // pull one pixel out of the decoded bytes
     fn pixel_at(buf: &[u8], width: u32, x: u32, y: u32) -> Color {
         let i = (y * width + x) as usize * 3;
-        Color {
-            r: buf[i],
-            g: buf[i + 1],
-            b: buf[i + 2],
-        }
+        Color::rgb(buf[i], buf[i + 1], buf[i + 2])
     }
 
     #[test]
@@ -114,7 +113,7 @@ mod tests {
         assert_eq!(film.width(), 1024);
         assert_eq!(film.height(), 768);
         assert_eq!(film.pixels.len(), 1024 * 768);
-        assert!(film.pixels.iter().all(|&c| c == BLACK));
+        assert!(film.pixels.iter().all(|&c| c == Color::BLACK));
     }
 
     #[test]
@@ -133,7 +132,7 @@ mod tests {
         assert_eq!(film.pixels[3], RED);
         assert_eq!(film.pixels[4], GREEN);
         assert_eq!(film.pixels[2 * 4 + 2], BLUE);
-        assert_eq!(film.pixels[0], BLACK); // untouched
+        assert_eq!(film.pixels[0], Color::BLACK); // untouched
     }
 
     #[test]
@@ -145,10 +144,30 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
-    fn set_pixel_out_of_bounds_panics() {
+    #[should_panic(expected = "film must be at least 1x1")]
+    fn new_rejects_zero_width() {
+        Film::new(0, 768);
+    }
+
+    #[test]
+    #[should_panic(expected = "film must be at least 1x1")]
+    fn new_rejects_zero_height() {
+        Film::new(1024, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "pixel (0, 3) is outside the 4x3 film")]
+    fn set_pixel_y_out_of_bounds_panics() {
         let mut film = Film::new(4, 3);
         film.set_pixel(0, 3, RED);
+    }
+
+    #[test]
+    #[should_panic(expected = "pixel (4, 0) is outside the 4x3 film")]
+    fn set_pixel_x_out_of_bounds_panics() {
+        // (4, 0) used to land on (0, 1) instead of panicking
+        let mut film = Film::new(4, 3);
+        film.set_pixel(4, 0, RED);
     }
 
     #[test]
@@ -158,16 +177,8 @@ mod tests {
         film.set_pixel(0, 0, RED);
         film.set_pixel(4, 0, GREEN);
         film.set_pixel(0, 3, BLUE);
-        film.set_pixel(4, 3, WHITE);
-        film.set_pixel(
-            2,
-            1,
-            Color {
-                r: 12,
-                g: 34,
-                b: 56,
-            },
-        );
+        film.set_pixel(4, 3, Color::WHITE);
+        film.set_pixel(2, 1, Color::rgb(12, 34, 56));
 
         let path = output_path("film_roundtrip.png");
         film.save(path.to_str().unwrap());
@@ -199,7 +210,7 @@ mod tests {
                     (true, true) => RED,
                     (false, true) => GREEN,
                     (true, false) => BLUE,
-                    (false, false) => WHITE,
+                    (false, false) => Color::WHITE,
                 };
                 film.set_pixel(x, y, color);
             }
@@ -213,12 +224,12 @@ mod tests {
         assert_eq!(pixel_at(&buf, width, 0, 0), RED);
         assert_eq!(pixel_at(&buf, width, w - 1, 0), GREEN);
         assert_eq!(pixel_at(&buf, width, 0, h - 1), BLUE);
-        assert_eq!(pixel_at(&buf, width, w - 1, h - 1), WHITE);
+        assert_eq!(pixel_at(&buf, width, w - 1, h - 1), Color::WHITE);
         // right on the boundaries
         assert_eq!(pixel_at(&buf, width, w / 2 - 1, h / 2 - 1), RED);
         assert_eq!(pixel_at(&buf, width, w / 2, h / 2 - 1), GREEN);
         assert_eq!(pixel_at(&buf, width, w / 2 - 1, h / 2), BLUE);
-        assert_eq!(pixel_at(&buf, width, w / 2, h / 2), WHITE);
+        assert_eq!(pixel_at(&buf, width, w / 2, h / 2), Color::WHITE);
     }
 
     #[test]
@@ -228,15 +239,7 @@ mod tests {
         let mut film = Film::new(w, h);
         for y in 0..h {
             for x in 0..w {
-                film.set_pixel(
-                    x,
-                    y,
-                    Color {
-                        r: x as u8,
-                        g: y as u8,
-                        b: 128,
-                    },
-                );
+                film.set_pixel(x, y, Color::rgb(x as u8, y as u8, 128));
             }
         }
 
@@ -249,11 +252,7 @@ mod tests {
             for x in 0..w {
                 assert_eq!(
                     pixel_at(&buf, width, x, y),
-                    Color {
-                        r: x as u8,
-                        g: y as u8,
-                        b: 128
-                    }
+                    Color::rgb(x as u8, y as u8, 128)
                 );
             }
         }

@@ -1,6 +1,6 @@
 use glam::Vec3;
 
-use crate::material::Color;
+use crate::color::Color;
 
 pub struct Light {
     pos: Vec3,

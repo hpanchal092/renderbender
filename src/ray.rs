@@ -1,4 +1,4 @@
-use core::fmt;
+use std::fmt;
 use glam::{Mat4, Vec3};
 
 /// A ray `origin + t * direction`.

@@ -2,16 +2,13 @@
 use glam::Vec3;
 
 use super::Hit;
-use crate::material::{Color, Material};
+use crate::color::Color;
+use crate::material::Material;
 
 pub const EPSILON: f32 = 1e-5;
 
-pub const RED: Color = Color { r: 255, g: 0, b: 0 };
-pub const WHITE: Color = Color {
-    r: 255,
-    g: 255,
-    b: 255,
-};
+pub const RED: Color = Color::hex(0xff0000);
+pub const WHITE: Color = Color::WHITE;
 pub const TEST_MAT: Material = Material {
     k_diffuse: RED,
     k_specular: WHITE,

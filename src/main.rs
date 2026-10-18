@@ -1,60 +1,44 @@
 use glam::Vec3;
 use renderbender::{
     camera::Camera,
+    color::Color,
     film::Film,
     light::Light,
-    material::{Color, Material},
+    material::Material,
     render::render,
     scene::Scene,
     shapes::{Plane, Sphere},
 };
 
+// copy of examples/stage2.rs that writes to pics/output, `cargo run --example stage2` writes to pics/examples/stage2
 // had claude write all of the scene code for stage 2
 const WIDTH: u32 = 1024;
 const HEIGHT: u32 = 768;
 const VFOV_DEG: f32 = 45.0;
 
-const fn rgb(r: u8, g: u8, b: u8) -> Color {
-    Color { r, g, b }
-}
-
-const BLACK: Color = rgb(0, 0, 0);
-const RED: Color = rgb(200, 45, 45);
-const GOLD: Color = rgb(220, 160, 40);
-const BLUE: Color = rgb(45, 95, 210);
-const GREEN: Color = rgb(50, 170, 90);
-const PURPLE: Color = rgb(150, 40, 170);
-const GROUND: Color = rgb(175, 175, 170);
-const DAY_SKY: Color = rgb(150, 190, 235);
-const DUSK_SKY: Color = rgb(55, 60, 95);
-
-// lambert is blinn-phong with a black specular color
-fn matte(color: Color) -> Material {
-    Material {
-        k_diffuse: color,
-        k_specular: BLACK,
-        phong_power: 1,
-    }
-}
-
-fn glossy(color: Color, highlight: Color, phong_power: i32) -> Material {
-    Material {
-        k_diffuse: color,
-        k_specular: highlight,
-        phong_power,
-    }
-}
+const RED: Color = Color::rgb(200, 45, 45);
+const GOLD: Color = Color::rgb(220, 160, 40);
+const BLUE: Color = Color::rgb(45, 95, 210);
+const GREEN: Color = Color::rgb(50, 170, 90);
+const PURPLE: Color = Color::rgb(150, 40, 170);
+const GROUND: Color = Color::rgb(175, 175, 170);
+const DAY_SKY: Color = Color::rgb(150, 190, 235);
+const DUSK_SKY: Color = Color::rgb(55, 60, 95);
 
 // a scene with the ground plane at y = 0 already in it
 fn new_scene(sky: Color, ambient: f32) -> Scene {
     let mut scene = Scene::new(sky, ambient);
-    scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, matte(GROUND)));
+    scene.add_shape(Plane::from_point_normal(
+        Vec3::ZERO,
+        Vec3::Y,
+        Material::matte(GROUND),
+    ));
     scene
 }
 
 // a sphere resting on the ground
 fn add_sphere(scene: &mut Scene, x: f32, z: f32, radius: f32, material: Material) {
-    scene.add_shape((Sphere::new(Vec3::new(x, radius, z), radius, material)));
+    scene.add_shape(Sphere::new(Vec3::new(x, radius, z), radius, material));
 }
 
 // same layout for images 1 to 3: red (left), gold (back), blue (right), green (front)
@@ -67,20 +51,31 @@ fn add_four_spheres(scene: &mut Scene, [red, gold, blue, green]: [Material; 4]) 
 
 // no distance falloff in the shader, so far away lights act like the sun
 fn add_day_lights(scene: &mut Scene) {
-    scene.add_light(Light::new(Vec3::new(-40.0, 60.0, 45.0), rgb(235, 225, 205))); // warm sun
-    scene.add_light(Light::new(Vec3::new(45.0, 30.0, 35.0), rgb(70, 85, 115))); // cool fill
+    scene.add_light(Light::new(
+        Vec3::new(-40.0, 60.0, 45.0),
+        Color::rgb(235, 225, 205),
+    )); // warm sun
+    scene.add_light(Light::new(
+        Vec3::new(45.0, 30.0, 35.0),
+        Color::rgb(70, 85, 115),
+    )); // cool fill
 }
 
 fn main() {
     let front_eye = Vec3::new(0.0, 2.5, 7.4);
     let front_target = Vec3::new(0.0, 0.65, -0.1);
-    let white = rgb(230, 230, 230);
+    let white = Color::rgb(230, 230, 230);
 
     // 1. lambert: diffuse only
     let mut lambert = new_scene(DAY_SKY, 0.15);
     add_four_spheres(
         &mut lambert,
-        [matte(RED), matte(GOLD), matte(BLUE), matte(GREEN)],
+        [
+            Material::matte(RED),
+            Material::matte(GOLD),
+            Material::matte(BLUE),
+            Material::matte(GREEN),
+        ],
     );
     add_day_lights(&mut lambert);
 
@@ -89,10 +84,10 @@ fn main() {
     add_four_spheres(
         &mut blinn_phong,
         [
-            glossy(RED, white, 60),
-            glossy(GOLD, white, 120),
-            glossy(BLUE, white, 80),
-            glossy(GREEN, white, 40),
+            Material::glossy(RED, white, 60),
+            Material::glossy(GOLD, white, 120),
+            Material::glossy(BLUE, white, 80),
+            Material::glossy(GREEN, white, 40),
         ],
     );
     add_day_lights(&mut blinn_phong);
@@ -102,14 +97,20 @@ fn main() {
     add_four_spheres(
         &mut dusk,
         [
-            matte(RED),
-            glossy(GOLD, rgb(255, 255, 255), 90),
-            glossy(BLUE, rgb(255, 255, 255), 90),
-            matte(GREEN),
+            Material::matte(RED),
+            Material::glossy(GOLD, Color::WHITE, 90),
+            Material::glossy(BLUE, Color::WHITE, 90),
+            Material::matte(GREEN),
         ],
     );
-    dusk.add_light(Light::new(Vec3::new(-50.0, 16.0, 40.0), rgb(255, 150, 70)));
-    dusk.add_light(Light::new(Vec3::new(30.0, 40.0, 10.0), rgb(70, 95, 170)));
+    dusk.add_light(Light::new(
+        Vec3::new(-50.0, 16.0, 40.0),
+        Color::rgb(255, 150, 70),
+    ));
+    dusk.add_light(Light::new(
+        Vec3::new(30.0, 40.0, 10.0),
+        Color::rgb(70, 95, 170),
+    ));
 
     // 4. shininess: identical spheres, phong_power increases left to right
     let mut shininess = new_scene(DAY_SKY, 0.15);
@@ -120,11 +121,17 @@ fn main() {
             x,
             0.0,
             0.9,
-            glossy(PURPLE, rgb(160, 160, 160), power),
+            Material::glossy(PURPLE, Color::rgb(160, 160, 160), power),
         );
     }
-    shininess.add_light(Light::new(Vec3::new(-15.0, 40.0, 45.0), rgb(235, 230, 220)));
-    shininess.add_light(Light::new(Vec3::new(30.0, 10.0, 40.0), rgb(45, 50, 70)));
+    shininess.add_light(Light::new(
+        Vec3::new(-15.0, 40.0, 45.0),
+        Color::rgb(235, 230, 220),
+    ));
+    shininess.add_light(Light::new(
+        Vec3::new(30.0, 10.0, 40.0),
+        Color::rgb(45, 50, 70),
+    ));
 
     let shots = [
         (
@@ -165,129 +172,3 @@ fn main() {
         println!("wrote {path}");
     }
 }
-
-// OLD SCENE FOR LAST ASSIGNMENT, saving the code for later when i make proper examples
-//
-// const WIDTH: u32 = 1024;
-// const HEIGHT: u32 = 768;
-// const VFOV_DEG: f32 = 45.0;
-//
-// fn main() {
-//     let sky = Color {
-//         r: 150,
-//         g: 200,
-//         b: 255,
-//     };
-//     let ambient_light = 0.225;
-//     let mut scene = Scene::new(sky, ambient_light);
-//
-//     let orange_light_color = Color {
-//         r: 194,
-//         g: 153,
-//         b: 76,
-//     };
-//
-//     let blue_light_color = Color {
-//         r: 54,
-//         g: 110,
-//         b: 198,
-//     };
-//
-//     let red = Color {
-//         r: 220,
-//         g: 50,
-//         b: 50,
-//     };
-//     let green = Color {
-//         r: 60,
-//         g: 190,
-//         b: 90,
-//     };
-//     let blue = Color {
-//         r: 60,
-//         g: 110,
-//         b: 230,
-//     };
-//     let white = Color {
-//         r: 255,
-//         g: 255,
-//         b: 255,
-//     };
-//     let gray = Color {
-//         r: 123,
-//         g: 123,
-//         b: 123,
-//     };
-//     let black = Color { r: 0, g: 0, b: 0 };
-//
-//     // add the balls
-//     // middle
-//     scene.add_shape(Sphere::new(
-//         Vec3::new(0.0, -0.5, 0.0),
-//         0.8,
-//         Material {
-//             k_diffuse: green,
-//             k_specular: gray,
-//             phong_power: 100,
-//         },
-//     ));
-//
-//     // back (from the front view)
-//     scene.add_shape(Sphere::new(
-//         Vec3::new(1.5, -0.3, -1.5),
-//         1.0,
-//         Material {
-//             k_diffuse: blue,
-//             k_specular: gray,
-//             phong_power: 70,
-//         },
-//     ));
-//
-//     // front (from the front view)
-//     scene.add_shape(Sphere::new(
-//         Vec3::new(-1.5, 0.0, 1.5),
-//         1.3,
-//         Material {
-//             k_diffuse: red,
-//             k_specular: gray,
-//             phong_power: 70,
-//         },
-//     ));
-//
-//     // the ground
-//     scene.add_shape(Plane::from_point_normal(
-//         Vec3::new(0.0, -1.3, 0.0),
-//         Vec3::Y,
-//         Material {
-//             k_diffuse: gray,
-//             k_specular: gray,
-//             phong_power: 70,
-//         },
-//     ));
-//
-//     // light
-//     // scene.add_light(Light::new(Vec3::new(-3.0, 10.0, 10.0), white));
-//     scene.add_light(Light::new(Vec3::new(-7.0, 7.0, 3.0), orange_light_color));
-//     scene.add_light(Light::new(Vec3::new(4.0, 7.0, 0.0), blue_light_color));
-//
-//     let target = Vec3::ZERO; // every camera looks at the green sphere
-//
-//     let views = [
-//         // from the front: red covers green, green covers blue
-//         ("pics/output/render_front.png", Vec3::new(0.0, 1.0, 8.0)),
-//         // from behind: the order flips, blue covers green, green covers red
-//         ("pics/output/render_back.png", Vec3::new(0.0, 1.0, -8.0)),
-//         // from above, straight down the line of spheres: they stack, red in front at the bottom
-//         ("pics/output/render_above.png", Vec3::new(-5.0, 5.0, 5.0)),
-//     ];
-//
-//     for (path, eye) in views {
-//         let mut film = Film::new(WIDTH, HEIGHT);
-//         let camera = Camera::new(eye, target, Vec3::Y, VFOV_DEG, film.aspect());
-//
-//         render(&camera, &mut film, &scene);
-//         film.save(path);
-//
-//         println!("wrote {path}");
-//     }
-// }

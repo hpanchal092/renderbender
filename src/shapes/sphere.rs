@@ -1,7 +1,10 @@
 use glam::Vec3;
 
-use super::*;
-use crate::material::Material;
+use crate::{
+    material::Material,
+    ray::Ray,
+    shapes::{Hit, Shape},
+};
 
 pub struct Sphere {
     center: Vec3,
@@ -11,6 +14,15 @@ pub struct Sphere {
 
 impl Sphere {
     pub fn new(center: Vec3, radius: f32, material: Material) -> Self {
+        assert!(
+            center.is_finite(),
+            "sphere center must be finite, got {center}"
+        );
+        // written as > so a NaN radius fails too
+        assert!(
+            radius > 0.0 && radius.is_finite(),
+            "sphere radius must be positive and finite, got {radius}"
+        );
         Sphere {
             center,
             radius,
@@ -36,19 +48,30 @@ impl Shape for Sphere {
         }
 
         let sq = disc.sqrt();
+        // t must be in [t_min, t_max), contains is false for NaN
+        let range = t_min..t_max;
         let mut t = (-b - sq) / (2.0 * a); // near root first
-        if !(t >= t_min && t <= t_max)  {
+        if !range.contains(&t) {
             t = (-b + sq) / (2.0 * a); // ...else the far root
-            if !(t < t_max && t > t_min) {
+            if !range.contains(&t) {
                 return None;
             }
         }
 
         let p = ray_origin + t * ray_dir;
+
+        // make normal face the ray, flipping it when the hit is on the inside of the sphere
+        let outward = (p - self.center) / self.radius;
+        let n = if outward.dot(ray_dir) > 0.0 {
+            -outward
+        } else {
+            outward
+        };
+
         Some(Hit {
             t,
             p,
-            n: (p - self.center) / self.radius,
+            n,
             material: self.material,
         })
     }
@@ -62,6 +85,32 @@ mod tests {
 
     fn unit_sphere() -> Sphere {
         Sphere::new(Vec3::ZERO, 1.0, TEST_MAT)
+    }
+
+    // --- constructor ---
+
+    #[test]
+    #[should_panic(expected = "radius must be positive")]
+    fn rejects_zero_radius() {
+        Sphere::new(Vec3::ZERO, 0.0, TEST_MAT);
+    }
+
+    #[test]
+    #[should_panic(expected = "radius must be positive")]
+    fn rejects_negative_radius() {
+        Sphere::new(Vec3::ZERO, -1.0, TEST_MAT);
+    }
+
+    #[test]
+    #[should_panic(expected = "radius must be positive")]
+    fn rejects_nan_radius() {
+        Sphere::new(Vec3::ZERO, f32::NAN, TEST_MAT);
+    }
+
+    #[test]
+    #[should_panic(expected = "center must be finite")]
+    fn rejects_nan_center() {
+        Sphere::new(Vec3::NAN, 1.0, TEST_MAT);
     }
 
     // --- hits ---
@@ -94,12 +143,24 @@ mod tests {
     #[test]
     fn ray_from_inside_hits_far_side() {
         // near root is t = -1 (behind the ray), so the far root t = 1 should be returned
-        // the normal is the outward one, so it points away from the ray here
+        // the hit is on the inside, so the normal is flipped to point inward, back at the ray
         let ray = Ray::new(Vec3::ZERO, Vec3::Z);
         let hit = unit_sphere()
             .hit(&ray, 0.001, 100.0)
             .expect("ray from inside should hit");
-        assert_hit(&hit, 1.0, Vec3::new(0.0, 0.0, 1.0), Vec3::Z);
+        assert_hit(&hit, 1.0, Vec3::new(0.0, 0.0, 1.0), Vec3::NEG_Z);
+    }
+
+    #[test]
+    fn normal_faces_ray_from_inside_off_centre() {
+        // from inside an offset sphere, the normal at the exit point points back towards the centre
+        let sphere = Sphere::new(Vec3::new(1.0, 2.0, 3.0), 2.0, TEST_MAT);
+        let ray = Ray::new(Vec3::new(1.0, 2.0, 3.0), Vec3::X);
+        let hit = sphere
+            .hit(&ray, 0.001, 100.0)
+            .expect("ray from inside should hit");
+        assert_hit(&hit, 2.0, Vec3::new(3.0, 2.0, 3.0), Vec3::NEG_X);
+        assert!(hit.n.dot(ray.direction()) < 0.0);
     }
 
     #[test]
@@ -164,11 +225,12 @@ mod tests {
     #[test]
     fn t_min_skips_near_root() {
         // roots are t = 4 and t = 6, t_min = 5 should skip to the exit point
+        // the exit point is hit from the inside, so the normal faces back at the ray
         let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::Z);
         let hit = unit_sphere()
             .hit(&ray, 5.0, 100.0)
             .expect("far root should still hit");
-        assert_hit(&hit, 6.0, Vec3::new(0.0, 0.0, 1.0), Vec3::Z);
+        assert_hit(&hit, 6.0, Vec3::new(0.0, 0.0, 1.0), Vec3::NEG_Z);
     }
 
     #[test]
@@ -182,6 +244,18 @@ mod tests {
         // roots are t = 4 and t = 6, neither is inside [4.5, 5.5]
         let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::Z);
         assert!(unit_sphere().hit(&ray, 4.5, 5.5).is_none());
+    }
+
+    #[test]
+    fn t_range_is_half_open() {
+        // roots are t = 4 and t = 6, t_min is included and t_max is excluded
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::Z);
+        let hit = unit_sphere()
+            .hit(&ray, 4.0, 100.0)
+            .expect("hit at t_min should count");
+        assert_hit(&hit, 4.0, Vec3::new(0.0, 0.0, -1.0), Vec3::NEG_Z);
+        assert!(unit_sphere().hit(&ray, 0.0, 4.0).is_none());
+        assert!(unit_sphere().hit(&ray, 4.5, 6.0).is_none());
     }
 
     #[test]

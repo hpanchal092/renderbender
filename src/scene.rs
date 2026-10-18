@@ -1,6 +1,6 @@
 use crate::{
+    color::Color,
     light::Light,
-    material::Color,
     ray::Ray,
     shapes::{Hit, Shape},
 };
@@ -34,18 +34,18 @@ impl Scene {
         &self.lights
     }
 
-    pub fn nearest_hit(&self, ray: &Ray) -> Option<Hit> {
-        // loop through every object in the scene and and calculate the hits, take the minimum
-        // lets go claudeee
+    // the closest hit along the ray with t in [t_min, t_max)
+    pub fn nearest_hit(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<Hit> {
         self.shapes
             .iter()
-            .filter_map(|obj| obj.hit(ray, 0.005, 100.0))
+            .filter_map(|obj| obj.hit(ray, t_min, t_max))
             .min_by(|a, b| a.t.total_cmp(&b.t))
     }
 
-    pub fn shadow_test(&self, ray: &Ray, t_light: f32) -> bool {
+    // true if anything blocks the ray with t in [t_min, t_max)
+    pub fn occluded(&self, ray: &Ray, t_min: f32, t_max: f32) -> bool {
         self.shapes
             .iter()
-            .any(|obj| obj.hit(ray, 0.005, t_light).is_some())
+            .any(|obj| obj.hit(ray, t_min, t_max).is_some())
     }
 }

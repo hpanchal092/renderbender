@@ -1,4 +1,5 @@
 pub mod camera;
+pub mod color;
 pub mod film;
 pub mod light;
 pub mod material;
