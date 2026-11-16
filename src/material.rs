@@ -1,6 +1,6 @@
 use crate::color::Color;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub struct Material {
     pub k_diffuse: Color,  // the base color
     pub k_specular: Color, // highlight color multiplied by light color, should be white or light grey

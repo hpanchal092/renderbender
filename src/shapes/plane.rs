@@ -1,6 +1,10 @@
 use glam::Vec3;
 
-use crate::{material::Material, ray::Ray, shapes::{Hit, Shape}};
+use crate::{
+    material::Material,
+    ray::Ray,
+    shapes::{Hit, Shape},
+};
 
 pub struct Plane {
     normal: Vec3,

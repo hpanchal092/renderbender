@@ -47,7 +47,6 @@ pub fn render(camera: &Camera, film: &mut Film, scene: &Scene) {
             let ray = camera.ray(s, t);
 
             let color = match scene.nearest_hit(&ray, 0.0, f32::INFINITY) {
-
                 Some(hit) => shade(scene, &hit, -ray.direction().normalize()),
                 None => scene.bg_color,
             };
