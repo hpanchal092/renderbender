@@ -1,6 +1,6 @@
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
-use crate::{material::Material, ray::Ray};
+use crate::{material::MaterialId, ray::Ray};
 
 mod mesh;
 mod plane;
@@ -17,10 +17,11 @@ pub use sphere::Sphere;
 pub use standalone_triangle::StandaloneTriangle;
 
 pub struct Hit {
-    pub t: f32,             // ray parameter at the hit, in multiples of the ray's direction
-    pub p: Vec3,            // hit point = ray.at(t)
-    pub n: Vec3,            // unit surface normal at p
-    pub material: Material, // the material
+    pub t: f32,   // ray parameter at the hit, in multiples of the ray's direction
+    pub p: Vec3,  // hit point = ray.at(t)
+    pub n: Vec3,  // unit surface normal at p
+    pub uv: Vec2, // uv coords used for texturing in the material
+    pub materialid: MaterialId, // the material
 }
 
 pub trait Shape {

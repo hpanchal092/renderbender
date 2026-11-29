@@ -1,7 +1,7 @@
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use crate::{
-    material::Material,
+    material::MaterialId,
     ray::Ray,
     shapes::{Hit, Shape},
 };
@@ -9,11 +9,11 @@ use crate::{
 pub struct Plane {
     normal: Vec3,
     d: f32,
-    material: Material,
+    material: MaterialId,
 }
 
 impl Plane {
-    pub fn from_point_normal(point: Vec3, normal: Vec3, material: Material) -> Plane {
+    pub fn from_point_normal(point: Vec3, normal: Vec3, material: MaterialId) -> Plane {
         assert!(point.is_finite(), "plane point must be finite, got {point}");
         assert!(
             normal.is_finite() && normal != Vec3::ZERO,
@@ -27,7 +27,7 @@ impl Plane {
         }
     }
 
-    pub fn new(normal: Vec3, d: f32, material: Material) -> Plane {
+    pub fn new(normal: Vec3, d: f32, material: MaterialId) -> Plane {
         let len = normal.length();
         assert!(
             len > 0.0 && len.is_finite(),
@@ -41,12 +41,18 @@ impl Plane {
         }
     }
 
-    pub fn from_points(a: Vec3, b: Vec3, c: Vec3, material: Material) -> Plane {
+    pub fn from_points(a: Vec3, b: Vec3, c: Vec3, material: MaterialId) -> Plane {
         // from_point_normal normalizes it
         let normal = (b - a).cross(c - a);
         assert!(normal != Vec3::ZERO, "plane points must not be collinear");
         Self::from_point_normal(a, normal, material)
     }
+}
+
+// maps a point to uv by dropping y, so it only suits planes facing up or down.
+// size is how many world units one uv unit covers
+fn planar_uv(p: Vec3, origin: Vec3, size: f32) -> Vec2 {
+    Vec2::new((p.x - origin.x) / size, (p.z - origin.z) / size)
 }
 
 impl Shape for Plane {
@@ -77,11 +83,14 @@ impl Shape for Plane {
             -self.normal
         };
 
+        let p = ray_origin + t * ray_dir;
+
         Some(Hit {
             t,
-            p: ray_origin + t * ray_dir,
+            p,
             n,
-            material: self.material,
+            uv: planar_uv(p, Vec3::ZERO, 1.0),
+            materialid: self.material,
         })
     }
 }
@@ -249,7 +258,26 @@ mod tests {
     fn hit_carries_plane_material() {
         let ray = Ray::new(Vec3::new(0.0, 5.0, 0.0), Vec3::NEG_Y);
         let hit = ground().hit(&ray, 0.0, 100.0).unwrap();
-        assert_eq!(hit.material, TEST_MAT);
+        assert_eq!(hit.materialid, TEST_MAT);
+    }
+
+    #[test]
+    fn ground_uv_is_x_and_z() {
+        for (x, z) in [(0.0, 0.0), (2.5, 0.0), (0.0, -3.0), (-1.5, 4.0)] {
+            let ray = Ray::new(Vec3::new(x, 5.0, z), Vec3::NEG_Y);
+            let hit = ground().hit(&ray, 0.0, 100.0).unwrap();
+            assert!(
+                hit.uv.abs_diff_eq(Vec2::new(x, z), EPSILON),
+                "uv at ({x}, 0, {z}): got {}",
+                hit.uv
+            );
+        }
+    }
+
+    #[test]
+    fn planar_uv_shifts_by_origin_and_scales_by_size() {
+        let uv = planar_uv(Vec3::new(5.0, 9.0, 3.0), Vec3::new(1.0, 0.0, -1.0), 2.0);
+        assert!(uv.abs_diff_eq(Vec2::new(2.0, 2.0), EPSILON), "got {uv}");
     }
 
     #[test]

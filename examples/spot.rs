@@ -6,7 +6,7 @@ use renderbender::{
     color::Color,
     film::Film,
     light::Light,
-    material::Material,
+    material::{Material, MaterialId},
     render::render,
     scene::Scene,
     shapes::{Mesh, Plane},
@@ -35,7 +35,7 @@ const SKY: Color = Color::rgb(150, 190, 235);
 /// The file is already y-up and about 1.8 units long along z, with the
 /// hooves at y = -0.759, so it only needs lifting and turning. The file has
 /// no normals, so the loader computes smooth ones from the faces.
-fn spot(material: Material) -> Mesh {
+fn spot(material: MaterialId) -> Mesh {
     let mut spot = Mesh::load_obj_from_path(SPOT_PATH, material);
 
     let m = Mat4::from_translation(Vec3::new(0.0, 0.759_125, 0.0)) // hooves on the ground
@@ -48,13 +48,11 @@ fn spot(material: Material) -> Mesh {
 fn main() {
     let mut scene = Scene::new(SKY, 0.2);
 
-    scene.add_shape(Plane::from_point_normal(
-        Vec3::ZERO,
-        Vec3::Y,
-        Material::matte(GROUND),
-    ));
+    let ground = scene.add_material(Material::matte(GROUND));
+    scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, ground));
 
-    scene.add_shape(spot(Material::glossy(CREAM, HIGHLIGHT, 30)));
+    let cream = scene.add_material(Material::glossy(CREAM, HIGHLIGHT, 30));
+    scene.add_shape(spot(cream));
 
     // key light high and to the left, a cool fill from the right
     scene.add_light(Light::new(

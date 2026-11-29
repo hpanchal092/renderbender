@@ -1,6 +1,7 @@
 use crate::{
     color::Color,
     light::Light,
+    material::{Material, MaterialId},
     ray::Ray,
     shapes::{Hit, Shape},
 };
@@ -8,7 +9,8 @@ use crate::{
 pub struct Scene {
     shapes: Vec<Box<dyn Shape>>,
     lights: Vec<Light>,
-    pub ambient_light: f32, // how much should light bounce around from 0 to 1, keep it small
+    materials: Vec<Material>, // indexed by MaterialId
+    pub ambient_light: f32,
     pub bg_color: Color,
 }
 
@@ -17,6 +19,7 @@ impl Scene {
         Scene {
             shapes: vec![],
             lights: vec![],
+            materials: vec![],
             ambient_light,
             bg_color,
         }
@@ -24,6 +27,17 @@ impl Scene {
 
     pub fn add_shape(&mut self, shape: impl Shape + 'static) {
         self.shapes.push(Box::new(shape));
+    }
+
+    // stores the material and returns the id shapes use to refer to it
+    pub fn add_material(&mut self, material: Material) -> MaterialId {
+        self.materials.push(material);
+        MaterialId(self.materials.len() - 1)
+    }
+
+    // panics if the id came from a different scene and is out of range
+    pub fn material(&self, id: MaterialId) -> &Material {
+        &self.materials[id.0]
     }
 
     pub fn add_light(&mut self, light: Light) {

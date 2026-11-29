@@ -5,9 +5,10 @@ use glam::Vec3;
 const SURFACE_EPSILON: f32 = 0.005;
 
 fn shade(scene: &Scene, hit: &Hit, view_vec: Vec3) -> Color {
-    let k_diff = hit.material.k_diffuse;
-    let k_spec = hit.material.k_specular;
-    let p = hit.material.phong_power;
+    let material = scene.material(hit.materialid);
+    let k_diff = material.diffuse.sample(hit.uv, hit.p);
+    let k_spec = material.specular;
+    let phong_power = material.phong_power;
 
     let mut res = k_diff * scene.ambient_light;
 
@@ -26,10 +27,10 @@ fn shade(scene: &Scene, hit: &Hit, view_vec: Vec3) -> Color {
 
         // specular
         let half_vec = (l_vec + view_vec).normalize();
-        res += k_spec * l_color * hit.n.dot(half_vec).max(0.0).powi(p);
+        res += k_spec * l_color * hit.n.dot(half_vec).max(0.0).powi(phong_power);
     }
 
-    // can go above 1 with several bright lights, the film clamps it when saving
+    // left unclamped so later steps can add up raw light, render clamps before writing the pixel
     res
 }
 
@@ -51,7 +52,8 @@ pub fn render(camera: &Camera, film: &mut Film, scene: &Scene) {
                 None => scene.bg_color,
             };
 
-            film.set_pixel(x, y, color);
+            // shading can go above 1 with several bright lights
+            film.set_pixel(x, y, color.clamped());
         }
     }
 }

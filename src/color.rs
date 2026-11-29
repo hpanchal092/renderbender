@@ -2,7 +2,7 @@ use glam::Vec3;
 use std::ops::{Add, AddAssign, Mul, MulAssign};
 
 // an rgb color with each channel from 0 to 1
-// channels can go above 1 while shading, to_rgb8 clamps them when writing the image
+// channels can go above 1 while shading, render clamps them before writing to the film
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Color(Vec3);
 
@@ -41,6 +41,11 @@ impl Color {
 
     pub fn b(self) -> f32 {
         self.0.z
+    }
+
+    // each channel limited to 0 to 1
+    pub fn clamped(self) -> Color {
+        Color(self.0.clamp(Vec3::ZERO, Vec3::ONE))
     }
 
     // 8-bit channels for writing images, clamped to 0 to 1 then rounded
@@ -161,6 +166,14 @@ mod tests {
         c = a;
         c *= 2.0;
         assert_eq!(c, a * 2.0);
+    }
+
+    #[test]
+    fn clamped_limits_each_channel() {
+        assert_eq!(
+            Color::new(1.5, -0.2, 0.5).clamped(),
+            Color::new(1.0, 0.0, 0.5)
+        );
     }
 
     #[test]

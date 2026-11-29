@@ -56,19 +56,14 @@ fn main() {
     let mut scene = Scene::new(BACKGROUND, 0.15);
 
     // glazed porcelain: a bright, fairly tight highlight
-    scene.add_shape(Mesh::load_obj_from_path(
-        VASE_PATH,
-        Material::glossy(PORCELAIN, HIGHLIGHT, 60),
-    ));
+    let porcelain = scene.add_material(Material::glossy(PORCELAIN, HIGHLIGHT, 60));
     // painted wood: a faint, broad sheen
-    scene.add_shape(Mesh::load_obj_from_path(
-        TABLE_PATH,
-        Material::glossy(TABLE, DIM_HIGHLIGHT, 8),
-    ));
-    scene.add_shape(Mesh::load_obj_from_path(
-        BACKDROP_PATH,
-        Material::matte(BACKDROP),
-    ));
+    let table = scene.add_material(Material::glossy(TABLE, DIM_HIGHLIGHT, 8));
+    let backdrop = scene.add_material(Material::matte(BACKDROP));
+
+    scene.add_shape(Mesh::load_obj_from_path(VASE_PATH, porcelain));
+    scene.add_shape(Mesh::load_obj_from_path(TABLE_PATH, table));
+    scene.add_shape(Mesh::load_obj_from_path(BACKDROP_PATH, backdrop));
 
     // warm key light high on the left
     scene.add_light(Light::new(

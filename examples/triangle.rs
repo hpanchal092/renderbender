@@ -8,6 +8,7 @@ use renderbender::{
     render::render,
     scene::Scene,
     shapes::{Plane, StandaloneTriangle},
+    texture::Texture,
 };
 
 // the raytraced hello world triangle, standing on the ground
@@ -24,19 +25,18 @@ const SKY: Color = Color::rgb(150, 190, 235);
 fn main() {
     let mut scene = Scene::new(SKY, 0.2);
 
-    scene.add_shape(Plane::from_point_normal(
-        Vec3::ZERO,
-        Vec3::Y,
-        Material::matte(GROUND),
-    ));
+    let ground = scene.add_material(Material::matte(GROUND));
+    scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, ground));
 
-    scene.add_shape(StandaloneTriangle::matte(
+    // one color per vertex, in the same order as the vertices below
+    let rgb = scene.add_material(Material::matte(Texture::Barycentric([RED, BLUE, GREEN])));
+    scene.add_shape(StandaloneTriangle::new(
         [
             Vec3::new(-1.5, 0.3, 0.0), // red, bottom left
             Vec3::new(1.5, 0.3, 0.0),  // blue, bottom right
             Vec3::new(0.0, 2.9, 0.0),  // green, top
         ],
-        [RED, BLUE, GREEN],
+        rgb,
     ));
 
     // in front and off to the side so the shadow falls on the ground behind it

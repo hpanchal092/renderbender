@@ -1,26 +1,26 @@
-use crate::color::Color;
+use crate::{color::Color, texture::Texture};
 
-#[derive(Default, Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaterialId(pub(crate) usize);
+
+#[derive(Clone)]
 pub struct Material {
-    pub k_diffuse: Color,  // the base color
-    pub k_specular: Color, // highlight color multiplied by light color, should be white or light grey
-    pub phong_power: i32,  // tightness of highlight
+    pub diffuse: Texture, // base color, looked up per hit
+    pub specular: Color,  // highlight color
+    pub phong_power: i32, // tightness of highlight
 }
 
 impl Material {
-    // lambert is blinn-phong with a black specular color
-    pub const fn matte(color: Color) -> Material {
-        Material {
-            k_diffuse: color,
-            k_specular: Color::BLACK,
-            phong_power: 1,
-        }
+    // takes anything that converts into a Texture, so a plain Color still works:
+    // Material::matte(GROUND) and Material::matte(Texture::Checker { .. }) both compile
+    pub fn matte(diffuse: impl Into<Texture>) -> Material {
+        Material::glossy(diffuse, Color::BLACK, 1)
     }
 
-    pub const fn glossy(color: Color, highlight: Color, phong_power: i32) -> Material {
+    pub fn glossy(diffuse: impl Into<Texture>, highlight: Color, phong_power: i32) -> Material {
         Material {
-            k_diffuse: color,
-            k_specular: highlight,
+            diffuse: diffuse.into(),
+            specular: highlight,
             phong_power,
         }
     }

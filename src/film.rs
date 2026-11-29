@@ -1,6 +1,4 @@
 use crate::color::Color;
-use std::fs::File;
-use std::io::BufWriter;
 
 pub struct Film {
     width: u32,         // horizontal resolution, in pixels
@@ -47,20 +45,21 @@ impl Film {
         self.pixels[i] = color;
     }
 
+    // the file format is picked from the path's extension (.png, etc), so any format
+    // enabled in the image crate's features in Cargo.toml works here
     pub fn save(&self, path: &str) {
         // lets go claudeee
         let buf: Vec<u8> = self.pixels.iter().flat_map(|c| c.to_rgb8()).collect();
 
-        // i cant be bothered rn so just panic if the path is bad
-        let file = File::create(path).unwrap();
-
-        let mut encoder = png::Encoder::new(BufWriter::new(file), self.width, self.height);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-
-        // again can't be bothered
-        let mut writer = encoder.write_header().unwrap();
-        writer.write_image_data(&buf).unwrap();
+        // i cant be bothered rn so just panic if the path or extension is bad
+        image::save_buffer(
+            path,
+            &buf,
+            self.width,
+            self.height,
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
     }
 }
 
@@ -69,7 +68,6 @@ impl Film {
 mod tests {
     use super::*;
     use std::fs;
-    use std::io::BufReader;
     use std::path::{Path, PathBuf};
 
     const RED: Color = Color::hex(0xff0000);
@@ -87,18 +85,11 @@ mod tests {
 
     // decode a png back into (width, height, rgb bytes)
     fn read_png(path: &Path) -> (u32, u32, Vec<u8>) {
-        let file = BufReader::new(File::open(path).expect("png should have been written"));
-        let mut reader = png::Decoder::new(file)
-            .read_info()
-            .expect("valid png header");
-        let (width, height) = (reader.info().width, reader.info().height);
-
-        let mut buf = vec![0u8; width as usize * height as usize * 3];
-        let frame = reader.next_frame(&mut buf).expect("valid png data");
-        assert_eq!(frame.color_type, png::ColorType::Rgb);
-        assert_eq!(frame.bit_depth, png::BitDepth::Eight);
-
-        (width, height, buf)
+        let img = image::open(path).expect("png should have been written and be valid");
+        // check the file itself is 8-bit rgb, not just convertible to it
+        assert_eq!(img.color(), image::ColorType::Rgb8);
+        let img = img.into_rgb8();
+        (img.width(), img.height(), img.into_raw())
     }
 
     // pull one pixel out of the decoded bytes

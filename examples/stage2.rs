@@ -27,16 +27,14 @@ const DUSK_SKY: Color = Color::rgb(55, 60, 95);
 // a scene with the ground plane at y = 0 already in it
 fn new_scene(sky: Color, ambient: f32) -> Scene {
     let mut scene = Scene::new(sky, ambient);
-    scene.add_shape(Plane::from_point_normal(
-        Vec3::ZERO,
-        Vec3::Y,
-        Material::matte(GROUND),
-    ));
+    let ground = scene.add_material(Material::matte(GROUND));
+    scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, ground));
     scene
 }
 
-// a sphere resting on the ground
+// a sphere resting on the ground, with its own copy of material in the scene
 fn add_sphere(scene: &mut Scene, x: f32, z: f32, radius: f32, material: Material) {
+    let material = scene.add_material(material);
     scene.add_shape(Sphere::new(Vec3::new(x, radius, z), radius, material));
 }
 

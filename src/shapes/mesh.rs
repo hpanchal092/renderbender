@@ -3,23 +3,22 @@ use std::{collections::HashMap, fs};
 use glam::{Mat4, Vec2, Vec3};
 
 use crate::{
-    material::Material,
+    material::MaterialId,
     ray::Ray,
     shapes::{Hit, Shape, triangle::Triangle},
 };
 
-#[derive(Default)]
 pub struct Mesh {
     vertices: Vec<Vec3>,  // the vertex table: one point per vertex
     faces: Vec<[u32; 3]>, // the index table: three vertex indices per face
     normals: Vec<Vec3>,   // vertex normals, one for each vertex
-    uvs: Vec<Vec2>,       // will prob use this later for texture mapping
-    material: Material,   // material and color
+    uvs: Vec<Vec2>,       // texture coords, one per vertex, or empty if the mesh has none
+    material: MaterialId, // index into the scene's materials
 }
 
 impl Mesh {
     // panics if the file can't be read or is malformed.
-    pub fn load_obj_from_path(path: &str, material: Material) -> Mesh {
+    pub fn load_obj_from_path(path: &str, material: MaterialId) -> Mesh {
         let src = fs::read_to_string(path).expect("failed to read obj file");
 
         let mut positions: Vec<Vec3> = Vec::new();
@@ -27,8 +26,11 @@ impl Mesh {
         let mut obj_normals: Vec<Vec3> = Vec::new();
 
         let mut mesh = Mesh {
+            vertices: Vec::new(),
+            faces: Vec::new(),
+            normals: Vec::new(),
+            uvs: Vec::new(),
             material,
-            ..Default::default()
         };
         // (v, vt, vn) as 0-based indices into the obj tables -> mesh vertex index
         let mut unique: HashMap<(usize, Option<usize>, Option<usize>), u32> = HashMap::new();
@@ -89,7 +91,7 @@ impl Mesh {
         mesh
     }
 
-    pub fn new(vertices: Vec<Vec3>, faces: Vec<[u32; 3]>, material: Material) -> Mesh {
+    pub fn new(vertices: Vec<Vec3>, faces: Vec<[u32; 3]>, material: MaterialId) -> Mesh {
         assert!(
             faces
                 .iter()
@@ -170,11 +172,21 @@ impl Shape for Mesh {
             self.triangle(face).normal()
         };
 
+        // without texture coords every hit gets (0, 0), so only solid-ish textures make sense
+        let uv = if !self.uvs.is_empty() {
+            alpha * self.uvs[i as usize]
+                + beta * self.uvs[j as usize]
+                + gamma * self.uvs[k as usize]
+        } else {
+            Vec2::ZERO
+        };
+
         Some(Hit {
             t: closest_t,
             p: ray.at(closest_t),
             n,
-            material: self.material,
+            uv,
+            materialid: self.material,
         })
     }
 }
@@ -329,7 +341,7 @@ mod tests {
     #[test]
     fn hit_carries_mesh_material() {
         let hit = square().hit(&ray_down_at(0.5, 0.25), 0.0, 100.0).unwrap();
-        assert_eq!(hit.material, TEST_MAT);
+        assert_eq!(hit.materialid, TEST_MAT);
     }
 
     #[test]
@@ -527,6 +539,29 @@ mod tests {
     fn obj_without_texture_coordinates_has_no_uvs() {
         let mesh = load_obj("no_uvs", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
         assert!(mesh.uvs.is_empty());
+    }
+
+    #[test]
+    fn hit_interpolates_vertex_uvs() {
+        // uvs are the corner positions scaled by 2, so the hit at (0.25, 0.5) has uv (0.5, 1.0)
+        let mesh = load_obj(
+            "hit_uvs",
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\n\
+             vt 0 0\nvt 2 0\nvt 0 2\n\
+             f 1/1 2/2 3/3\n",
+        );
+        let hit = mesh.hit(&ray_down_at(0.25, 0.5), 0.0, 100.0).unwrap();
+        assert!(
+            hit.uv.abs_diff_eq(Vec2::new(0.5, 1.0), EPSILON),
+            "uv: got {}",
+            hit.uv
+        );
+    }
+
+    #[test]
+    fn hit_without_uvs_is_zero() {
+        let hit = square().hit(&ray_down_at(0.5, 0.25), 0.0, 100.0).unwrap();
+        assert_eq!(hit.uv, Vec2::ZERO);
     }
 
     #[test]

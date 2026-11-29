@@ -1,7 +1,9 @@
-use glam::Vec3;
+use std::f32::consts::{PI, TAU};
+
+use glam::{Vec2, Vec3};
 
 use crate::{
-    material::Material,
+    material::MaterialId,
     ray::Ray,
     shapes::{Hit, Shape},
 };
@@ -9,11 +11,11 @@ use crate::{
 pub struct Sphere {
     center: Vec3,
     radius: f32,
-    material: Material,
+    material: MaterialId,
 }
 
 impl Sphere {
-    pub fn new(center: Vec3, radius: f32, material: Material) -> Self {
+    pub fn new(center: Vec3, radius: f32, material: MaterialId) -> Self {
         assert!(
             center.is_finite(),
             "sphere center must be finite, got {center}"
@@ -68,11 +70,16 @@ impl Shape for Sphere {
             outward
         };
 
+        let phi = (-outward.z).atan2(outward.x).rem_euclid(TAU);
+        let theta = outward.y.clamp(-1.0, 1.0).acos(); // 0 at the north pole
+        let uv = Vec2::new(phi / TAU, theta / PI);
+
         Some(Hit {
             t,
             p,
             n,
-            material: self.material,
+            uv,
+            materialid: self.material,
         })
     }
 }
@@ -127,7 +134,7 @@ mod tests {
     fn hit_carries_sphere_material() {
         let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::Z);
         let hit = unit_sphere().hit(&ray, 0.0, 100.0).unwrap();
-        assert_eq!(hit.material, TEST_MAT);
+        assert_eq!(hit.materialid, TEST_MAT);
     }
 
     #[test]

@@ -3,17 +3,13 @@ use glam::Vec3;
 
 use super::Hit;
 use crate::color::Color;
-use crate::material::Material;
+use crate::material::MaterialId;
 
 pub const EPSILON: f32 = 1e-5;
 
 pub const RED: Color = Color::hex(0xff0000);
-pub const WHITE: Color = Color::WHITE;
-pub const TEST_MAT: Material = Material {
-    k_diffuse: RED,
-    k_specular: WHITE,
-    phong_power: 100,
-};
+// shapes only carry the id, any value works as long as the tests can see it come back out
+pub const TEST_MAT: MaterialId = MaterialId(7);
 
 // check every geometric field of a hit against expected values
 #[track_caller]

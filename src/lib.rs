@@ -7,3 +7,4 @@ pub mod ray;
 pub mod render;
 pub mod scene;
 pub mod shapes;
+pub mod texture;

@@ -4,7 +4,7 @@ use renderbender::{
     color::Color,
     film::Film,
     light::Light,
-    material::Material,
+    material::{Material, MaterialId},
     render::render,
     scene::Scene,
     shapes::{Mesh, Plane},
@@ -44,7 +44,7 @@ fn corners(center: Vec3, half_width: f32, height: f32) -> [Vec3; 5] {
 /// its straight-down normal would be averaged into them and tilt the bottom
 /// of every side toward the ground. Keeping it separate leaves a hard crease
 /// along the bottom edge, where the pyramid meets the floor.
-fn smooth_pyramid(center: Vec3, half_width: f32, height: f32, material: Material) -> Mesh {
+fn smooth_pyramid(center: Vec3, half_width: f32, height: f32, material: MaterialId) -> Mesh {
     let [a, b, c, d, apex] = corners(center, half_width, height);
 
     let vertices = vec![
@@ -71,7 +71,7 @@ fn smooth_pyramid(center: Vec3, half_width: f32, height: f32, material: Material
 /// faces. compute_vertex_normals then gives each vertex exactly its one
 /// face's normal, the interpolated normal is constant across each face, and
 /// the shading breaks sharply at every edge.
-fn hard_pyramid(center: Vec3, half_width: f32, height: f32, material: Material) -> Mesh {
+fn hard_pyramid(center: Vec3, half_width: f32, height: f32, material: MaterialId) -> Mesh {
     let [a, b, c, d, apex] = corners(center, half_width, height);
 
     // same triangles and winding as the smooth pyramid, but as positions
@@ -95,13 +95,10 @@ fn hard_pyramid(center: Vec3, half_width: f32, height: f32, material: Material) 
 fn main() {
     let mut scene = Scene::new(SKY, 0.2);
 
-    scene.add_shape(Plane::from_point_normal(
-        Vec3::ZERO,
-        Vec3::Y,
-        Material::matte(GROUND),
-    ));
+    let ground = scene.add_material(Material::matte(GROUND));
+    scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, ground));
 
-    let material = Material::glossy(SANDSTONE, HIGHLIGHT, 30);
+    let material = scene.add_material(Material::glossy(SANDSTONE, HIGHLIGHT, 30));
     scene.add_shape(hard_pyramid(Vec3::new(-1.4, 0.0, 0.0), 1.0, 1.6, material));
     scene.add_shape(smooth_pyramid(Vec3::new(1.4, 0.0, 0.0), 1.0, 1.6, material));
 

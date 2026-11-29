@@ -28,33 +28,26 @@ fn main() {
     let blue = Color::rgb(60, 110, 230);
     let gray = Color::rgb(123, 123, 123);
 
+    let green_mat = scene.add_material(Material::glossy(green, gray, 100));
+    let blue_mat = scene.add_material(Material::glossy(blue, gray, 70));
+    let red_mat = scene.add_material(Material::glossy(red, gray, 70));
+    let ground_mat = scene.add_material(Material::glossy(gray, gray, 70));
+
     // add the balls
     // middle
-    scene.add_shape(Sphere::new(
-        Vec3::new(0.0, -0.5, 0.0),
-        0.8,
-        Material::glossy(green, gray, 100),
-    ));
+    scene.add_shape(Sphere::new(Vec3::new(0.0, -0.5, 0.0), 0.8, green_mat));
 
     // back (from the front view)
-    scene.add_shape(Sphere::new(
-        Vec3::new(1.5, -0.3, -1.5),
-        1.0,
-        Material::glossy(blue, gray, 70),
-    ));
+    scene.add_shape(Sphere::new(Vec3::new(1.5, -0.3, -1.5), 1.0, blue_mat));
 
     // front (from the front view)
-    scene.add_shape(Sphere::new(
-        Vec3::new(-1.5, 0.0, 1.5),
-        1.3,
-        Material::glossy(red, gray, 70),
-    ));
+    scene.add_shape(Sphere::new(Vec3::new(-1.5, 0.0, 1.5), 1.3, red_mat));
 
     // the ground
     scene.add_shape(Plane::from_point_normal(
         Vec3::new(0.0, -1.3, 0.0),
         Vec3::Y,
-        Material::glossy(gray, gray, 70),
+        ground_mat,
     ));
 
     // light
