@@ -1,5 +1,6 @@
 use crate::{camera::Camera, color::Color, film::Film, ray::Ray, scene::Scene, shapes::Hit};
 use glam::Vec3;
+use rayon::prelude::*;
 
 // rays leaving a surface start this far along so they don't hit that same surface at t = 0
 const SURFACE_EPSILON: f32 = 0.005;
@@ -42,18 +43,45 @@ fn pixel_to_uv(x: u32, y: u32, width: u32, height: u32) -> (f32, f32) {
 }
 
 pub fn render(camera: &Camera, film: &mut Film, scene: &Scene) {
-    for y in 0..film.height() {
-        for x in 0..film.width() {
-            let (s, t) = pixel_to_uv(x, y, film.width(), film.height());
-            let ray = camera.ray(s, t);
+    // for y in 0..film.height() {
+    //     for x in 0..film.width() {
+    //         let (s, t) = pixel_to_uv(x, y, film.width(), film.height());
+    //         let ray = camera.ray(s, t);
 
-            let color = match scene.nearest_hit(&ray, 0.0, f32::INFINITY) {
-                Some(hit) => shade(scene, &hit, -ray.direction().normalize()),
-                None => scene.bg_color,
-            };
+    //         let color = match scene.nearest_hit(&ray, 0.0, f32::INFINITY) {
+    //             Some(hit) => shade(scene, &hit, -ray.direction().normalize()),
+    //             None => scene.bg_color,
+    //         };
 
-            // shading can go above 1 with several bright lights
-            film.set_pixel(x, y, color.clamped());
+    //         // shading can go above 1 with several bright lights
+    //         film.set_pixel(x, y, color.clamped());
+    //     }
+    // }
+    let width = film.width();
+    let height = film.height();
+
+    let rows: Vec<Vec<_>> = (0..height).into_par_iter().map(
+        |y| {
+            let mut row = Vec::with_capacity(width as usize);
+
+            for x in 0..width {
+                let (s, t) = pixel_to_uv(x, y, film.width(), film.height());
+                let ray = camera.ray(s, t);
+
+                let color = match scene.nearest_hit(&ray, 0.0, f32::INFINITY) {
+                    Some(hit) => shade(scene, &hit, -ray.direction().normalize()),
+                    None => scene.bg_color,
+                };
+
+                row.push(color.clamped());
+            }
+            row
+        }
+    ).collect();
+    
+    for (y, row) in (0..height).zip(rows) {
+        for (x, color) in (0..width).zip(row) {
+            film.set_pixel(x, y, color);
         }
     }
 }
