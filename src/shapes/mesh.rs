@@ -5,7 +5,11 @@ use glam::{Mat4, Vec2, Vec3};
 use crate::{
     material::MaterialId,
     ray::Ray,
-    shapes::{Hit, Shape, triangle::Triangle},
+    shapes::{
+        Hit, Shape,
+        bvh::{self, BvhHit, Node},
+        triangle::Triangle,
+    },
 };
 
 pub struct Mesh {
@@ -14,6 +18,8 @@ pub struct Mesh {
     normals: Vec<Vec3>,   // vertex normals, one for each vertex
     uvs: Vec<Vec2>,       // texture coords, one per vertex, or empty if the mesh has none
     material: MaterialId, // index into the scene's materials
+    bvh: Node,
+    use_bvh: bool,
 }
 
 impl Mesh {
@@ -31,6 +37,8 @@ impl Mesh {
             normals: Vec::new(),
             uvs: Vec::new(),
             material,
+            bvh: Node::build(&[], &mut []),
+            use_bvh: true,
         };
         // (v, vt, vn) as 0-based indices into the obj tables -> mesh vertex index
         let mut unique: HashMap<(usize, Option<usize>, Option<usize>), u32> = HashMap::new();
@@ -87,6 +95,7 @@ impl Mesh {
         if missing_normals {
             mesh.compute_vertex_normals();
         }
+        mesh.rebuild_bvh();
 
         mesh
     }
@@ -106,8 +115,11 @@ impl Mesh {
             normals: Vec::new(),
             uvs: Vec::new(),
             material,
+            bvh: Node::build(&[], &mut []),
+            use_bvh: true,
         };
         mesh.compute_vertex_normals();
+        mesh.rebuild_bvh();
         mesh
     }
 
@@ -120,6 +132,16 @@ impl Mesh {
         for n in &mut self.normals {
             *n = normal_m.transform_vector3(*n).normalize_or_zero();
         }
+        self.rebuild_bvh();
+    }
+
+    // with the bvh off every ray tests every face
+    pub fn set_use_bvh(&mut self, on: bool) {
+        self.use_bvh = on;
+    }
+
+    fn rebuild_bvh(&mut self) {
+        self.bvh = Node::build(&self.vertices, &mut self.faces);
     }
 
     fn triangle(&self, idx: usize) -> Triangle {
@@ -149,17 +171,19 @@ impl Mesh {
 
 impl Shape for Mesh {
     fn hit(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<Hit> {
-        let mut closest_t = t_max;
-        let mut best: Option<(usize, f32, f32)> = None; // (face, beta, gamma)
+        let triangle = |i| self.triangle(i);
+        let best = if self.use_bvh {
+            self.bvh.hit(&triangle, ray, t_min, t_max)
+        } else {
+            bvh::nearest(0..self.faces.len(), &triangle, ray, t_min, t_max)
+        };
 
-        for i in 0..self.faces.len() {
-            if let Some((t, beta, gamma)) = self.triangle(i).hit(ray, t_min, closest_t) {
-                closest_t = t;
-                best = Some((i, beta, gamma));
-            }
-        }
-
-        let (face, beta, gamma) = best?;
+        let BvhHit {
+            face,
+            t,
+            beta,
+            gamma,
+        } = best?;
         let [i, j, k] = self.faces[face];
         let alpha = 1.0 - beta - gamma;
 
@@ -182,12 +206,21 @@ impl Shape for Mesh {
         };
 
         Some(Hit {
-            t: closest_t,
-            p: ray.at(closest_t),
+            t,
+            p: ray.at(t),
             n,
             uv,
             materialid: self.material,
         })
+    }
+
+    fn occluded(&self, ray: &Ray, t_min: f32, t_max: f32) -> bool {
+        let triangle = |i| self.triangle(i);
+        if self.use_bvh {
+            self.bvh.occluded(&triangle, ray, t_min, t_max)
+        } else {
+            (0..self.faces.len()).any(|i| triangle(i).hit(ray, t_min, t_max).is_some())
+        }
     }
 }
 
@@ -446,6 +479,55 @@ mod tests {
     fn t_min_rejects_ray_starting_on_mesh() {
         let ray = Ray::new(Vec3::new(0.5, 0.25, 0.0), Vec3::new(0.0, 0.6, 0.8));
         assert!(square().hit(&ray, 0.005, 100.0).is_none());
+    }
+
+    // --- bvh ---
+
+    #[test]
+    fn bvh_matches_testing_every_face() {
+        let mut mesh = Mesh::load_obj_from_path("assets/spot_low.obj", TEST_MAT);
+        let mut hits = 0;
+
+        for dir in [Vec3::NEG_Z, Vec3::X, Vec3::NEG_Y, Vec3::new(0.3, -0.5, 0.8)] {
+            let (u, v) = dir.normalize().any_orthonormal_pair();
+            for i in -20..=20 {
+                for j in -20..=20 {
+                    let offset = (u * i as f32 + v * j as f32) * 0.06;
+                    let ray = Ray::new(offset - dir * 5.0, dir);
+
+                    mesh.set_use_bvh(true);
+                    let fast = mesh.hit(&ray, 0.0, 100.0).map(|h| h.t);
+                    let fast_occluded = mesh.occluded(&ray, 0.0, 100.0);
+                    mesh.set_use_bvh(false);
+                    let slow = mesh.hit(&ray, 0.0, 100.0).map(|h| h.t);
+
+                    assert_eq!(fast, slow, "{ray}");
+                    assert_eq!(fast_occluded, slow.is_some(), "{ray}");
+                    assert_eq!(mesh.occluded(&ray, 0.0, 100.0), slow.is_some(), "{ray}");
+                    hits += slow.is_some() as u32;
+                }
+            }
+        }
+        assert!(hits > 100, "only {hits} rays hit the mesh");
+    }
+
+    #[test]
+    fn transformed_mesh_is_hit_at_its_new_position() {
+        let mut mesh = square();
+        mesh.transform(Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0)));
+        assert!(mesh.hit(&ray_down_at(10.5, 0.25), 0.0, 100.0).is_some());
+        assert!(mesh.hit(&ray_down_at(0.5, 0.25), 0.0, 100.0).is_none());
+    }
+
+    #[test]
+    fn occluded_respects_t_range() {
+        let mut mesh = square();
+        for on in [true, false] {
+            mesh.set_use_bvh(on);
+            assert!(mesh.occluded(&ray_down_at(0.5, 0.25), 0.0, 100.0));
+            assert!(!mesh.occluded(&ray_down_at(0.5, 0.25), 0.0, 3.0));
+            assert!(!mesh.occluded(&ray_down_at(0.5, 0.25), 6.0, 100.0));
+        }
     }
 
     // --- obj loading ---

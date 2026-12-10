@@ -2,6 +2,7 @@ use glam::{Vec2, Vec3};
 
 use crate::{material::MaterialId, ray::Ray};
 
+mod bvh;
 mod mesh;
 mod plane;
 mod sphere;
@@ -26,4 +27,9 @@ pub struct Hit {
 
 pub trait Shape: Send + Sync {
     fn hit(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<Hit>;
+
+    // true if the ray hits anywhere in the range, for when the closest hit doesn't matter
+    fn occluded(&self, ray: &Ray, t_min: f32, t_max: f32) -> bool {
+        self.hit(ray, t_min, t_max).is_some()
+    }
 }

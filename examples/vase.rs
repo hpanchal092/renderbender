@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use glam::Vec3;
 use renderbender::{
     camera::Camera, color::Color, film::Film, light::Light, material::Material, render::render,
@@ -53,6 +55,9 @@ const CAMERAS: [CameraSpec; 3] = [
 ];
 
 fn main() {
+    let use_bvh = !std::env::args().any(|arg| arg == "--no-bvh");
+    println!("bvh: {}", if use_bvh { "on" } else { "off" });
+
     let mut scene = Scene::new(BACKGROUND, 0.15);
 
     // glazed porcelain: a bright, fairly tight highlight
@@ -61,9 +66,15 @@ fn main() {
     let table = scene.add_material(Material::glossy(TABLE, DIM_HIGHLIGHT, 8));
     let backdrop = scene.add_material(Material::matte(BACKDROP));
 
-    scene.add_shape(Mesh::load_obj_from_path(VASE_PATH, porcelain));
-    scene.add_shape(Mesh::load_obj_from_path(TABLE_PATH, table));
-    scene.add_shape(Mesh::load_obj_from_path(BACKDROP_PATH, backdrop));
+    for (path, material) in [
+        (VASE_PATH, porcelain),
+        (TABLE_PATH, table),
+        (BACKDROP_PATH, backdrop),
+    ] {
+        let mut mesh = Mesh::load_obj_from_path(path, material);
+        mesh.set_use_bvh(use_bvh);
+        scene.add_shape(mesh);
+    }
 
     // warm key light high on the left
     scene.add_light(Light::new(
@@ -88,9 +99,11 @@ fn main() {
         let camera = Camera::new(spec.eye, spec.target, Vec3::Y, spec.vfov_deg, film.aspect());
 
         let path = format!("{OUTPUT_DIR}/vase_{}.png", spec.name);
+        let start = Instant::now();
         render(&camera, &mut film, &scene);
+        let elapsed = start.elapsed();
         film.save(&path);
 
-        println!("wrote {path}");
+        println!("wrote {path} (rendered in {elapsed:.2?})");
     }
 }

@@ -9,11 +9,16 @@ use std::fmt;
 pub struct Ray {
     origin: Vec3,
     direction: Vec3,
+    inv_direction: Vec3, // 1 / direction, infinite on axes the ray doesn't move along
 }
 
 impl Ray {
     pub fn new(origin: Vec3, direction: Vec3) -> Self {
-        Ray { origin, direction }
+        Ray {
+            origin,
+            direction,
+            inv_direction: direction.recip(),
+        }
     }
 
     pub fn origin(&self) -> Vec3 {
@@ -24,6 +29,10 @@ impl Ray {
         self.direction
     }
 
+    pub fn inv_direction(&self) -> Vec3 {
+        self.inv_direction
+    }
+
     pub fn at(&self, t: f32) -> Vec3 {
         self.origin + (self.direction * t)
     }
@@ -31,10 +40,10 @@ impl Ray {
     // the direction is transformed as-is, so a hit at t on the transformed ray is the transform
     // of the point at the same t on the original ray
     pub fn transform(&self, m: Mat4) -> Ray {
-        Ray {
-            origin: m.transform_point3(self.origin),
-            direction: m.transform_vector3(self.direction),
-        }
+        Ray::new(
+            m.transform_point3(self.origin),
+            m.transform_vector3(self.direction),
+        )
     }
 }
 

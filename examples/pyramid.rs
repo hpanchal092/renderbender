@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use glam::Vec3;
 use renderbender::{
     camera::Camera,
@@ -93,14 +95,22 @@ fn hard_pyramid(center: Vec3, half_width: f32, height: f32, material: MaterialId
 }
 
 fn main() {
+    let use_bvh = !std::env::args().any(|arg| arg == "--no-bvh");
+    println!("bvh: {}", if use_bvh { "on" } else { "off" });
+
     let mut scene = Scene::new(SKY, 0.2);
 
     let ground = scene.add_material(Material::matte(GROUND));
     scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, ground));
 
     let material = scene.add_material(Material::glossy(SANDSTONE, HIGHLIGHT, 30));
-    scene.add_shape(hard_pyramid(Vec3::new(-1.4, 0.0, 0.0), 1.0, 1.6, material));
-    scene.add_shape(smooth_pyramid(Vec3::new(1.4, 0.0, 0.0), 1.0, 1.6, material));
+    for mut pyramid in [
+        hard_pyramid(Vec3::new(-1.4, 0.0, 0.0), 1.0, 1.6, material),
+        smooth_pyramid(Vec3::new(1.4, 0.0, 0.0), 1.0, 1.6, material),
+    ] {
+        pyramid.set_use_bvh(use_bvh);
+        scene.add_shape(pyramid);
+    }
 
     // high light from the left: the front face is lit and the right face falls
     // into shade. it sits well above the camera so the flat front face of the
@@ -129,8 +139,10 @@ fn main() {
 
     let path = "pics/examples/pyramid/pyramids.png";
     std::fs::create_dir_all("pics/examples/pyramid").unwrap();
+    let start = Instant::now();
     render(&camera, &mut film, &scene);
+    let elapsed = start.elapsed();
     film.save(path);
 
-    println!("wrote {path}");
+    println!("wrote {path} (rendered in {elapsed:.2?})");
 }

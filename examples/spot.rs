@@ -1,4 +1,4 @@
-use std::f32::consts::PI;
+use std::{f32::consts::PI, time::Instant};
 
 use glam::{Mat4, Vec3};
 use renderbender::{
@@ -30,7 +30,7 @@ const SKY: Color = Color::rgb(150, 190, 235);
 /// Loads Spot and stands it on the y = 0 ground, turned towards the camera.
 ///
 /// This is Spot's coarse control mesh (372 triangles) rather than the full
-/// 5856 triangle version, so the linear search per ray stays fast.
+/// 5856 triangle version, so it stays fast with `--no-bvh`.
 ///
 /// The file is already y-up and about 1.8 units long along z, with the
 /// hooves at y = -0.759, so it only needs lifting and turning. The file has
@@ -46,13 +46,18 @@ fn spot(material: MaterialId) -> Mesh {
 }
 
 fn main() {
+    let use_bvh = !std::env::args().any(|arg| arg == "--no-bvh");
+    println!("bvh: {}", if use_bvh { "on" } else { "off" });
+
     let mut scene = Scene::new(SKY, 0.2);
 
     let ground = scene.add_material(Material::matte(GROUND));
     scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, ground));
 
     let cream = scene.add_material(Material::glossy(CREAM, HIGHLIGHT, 30));
-    scene.add_shape(spot(cream));
+    let mut spot = spot(cream);
+    spot.set_use_bvh(use_bvh);
+    scene.add_shape(spot);
 
     // key light high and to the left, a cool fill from the right
     scene.add_light(Light::new(
@@ -76,8 +81,10 @@ fn main() {
 
     let path = "pics/examples/spot/spot.png";
     std::fs::create_dir_all("pics/examples/spot").unwrap();
+    let start = Instant::now();
     render(&camera, &mut film, &scene);
+    let elapsed = start.elapsed();
     film.save(path);
 
-    println!("wrote {path}");
+    println!("wrote {path} (rendered in {elapsed:.2?})");
 }

@@ -60,8 +60,9 @@ pub fn render(camera: &Camera, film: &mut Film, scene: &Scene) {
     let width = film.width();
     let height = film.height();
 
-    let rows: Vec<Vec<_>> = (0..height).into_par_iter().map(
-        |y| {
+    let rows: Vec<Vec<_>> = (0..height)
+        .into_par_iter()
+        .map(|y| {
             let mut row = Vec::with_capacity(width as usize);
 
             for x in 0..width {
@@ -76,9 +77,9 @@ pub fn render(camera: &Camera, film: &mut Film, scene: &Scene) {
                 row.push(color.clamped());
             }
             row
-        }
-    ).collect();
-    
+        })
+        .collect();
+
     for (y, row) in (0..height).zip(rows) {
         for (x, color) in (0..width).zip(row) {
             film.set_pixel(x, y, color);

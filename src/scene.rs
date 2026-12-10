@@ -60,6 +60,6 @@ impl Scene {
     pub fn occluded(&self, ray: &Ray, t_min: f32, t_max: f32) -> bool {
         self.shapes
             .iter()
-            .any(|obj| obj.hit(ray, t_min, t_max).is_some())
+            .any(|obj| obj.occluded(ray, t_min, t_max))
     }
 }
