@@ -4,8 +4,8 @@ A ray tracer written in Rust. This project speeds up triangle mesh rendering wit
 
 By Harsh Panchal and Conner Hsieh for CS 116A.
 
-- **Video:** TODO: add link
-- **Poster:** TODO: add link
+- **Video:** [YouTube](https://youtu.be/w3lnbgjzkrc)
+- **Poster:** [PDF](FinalProjectPosterTemplate.pptx.pdf)
 
 ## Getting started
 
@@ -187,10 +187,11 @@ TODO: add the hero image, before-and-after pair, and bug image
 
 ## Credits
 
-- **Bunny, dragon and drill bit:** [Stanford 3D Scanning Repository](http://graphics.stanford.edu/data/3Dscanrep/)
-- **Spot the cow:** [Keenan Crane](https://www.cs.cmu.edu/~kmcrane/Projects/ModelRepository/), CC0
-- **Vase, pedestal and backdrop:** modeled in Blender for this project
-- **Earth texture** (`assets/earth-map.jpg`): TODO: add source
+Models from the Stanford 3D Scanning Repository:
+
+- [Bunny](http://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz)
+- [Dragon](http://graphics.stanford.edu/pub/3Dscanrep/dragon/dragon_recon.tar.gz)
+- [Drill bit](http://graphics.stanford.edu/pub/3Dscanrep/drill.tar.gz)
 
 ## References
 
