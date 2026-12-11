@@ -173,7 +173,7 @@ impl Shape for Mesh {
     fn hit(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<Hit> {
         let triangle = |i| self.triangle(i);
         let best = if self.use_bvh {
-            self.bvh.hit(&triangle, ray, t_min, t_max)
+            self.bvh.hit(&triangle, ray, t_min, t_max, &mut 0)
         } else {
             bvh::nearest(0..self.faces.len(), &triangle, ray, t_min, t_max)
         };
@@ -212,6 +212,15 @@ impl Shape for Mesh {
             uv,
             materialid: self.material,
         })
+    }
+
+    fn bvh_visits(&self, ray: &Ray, t_min: f32, t_max: f32) -> u32 {
+        let mut visits = 0;
+        if self.use_bvh {
+            self.bvh
+                .hit(&|i| self.triangle(i), ray, t_min, t_max, &mut visits);
+        }
+        visits
     }
 
     fn occluded(&self, ray: &Ray, t_min: f32, t_max: f32) -> bool {
@@ -509,6 +518,14 @@ mod tests {
             }
         }
         assert!(hits > 100, "only {hits} rays hit the mesh");
+    }
+
+    #[test]
+    fn bvh_visits_is_zero_with_bvh_off() {
+        let mut mesh = square();
+        assert_eq!(mesh.bvh_visits(&ray_down_at(0.5, 0.25), 0.0, 100.0), 1);
+        mesh.set_use_bvh(false);
+        assert_eq!(mesh.bvh_visits(&ray_down_at(0.5, 0.25), 0.0, 100.0), 0);
     }
 
     #[test]

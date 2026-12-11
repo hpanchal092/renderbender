@@ -2,8 +2,14 @@ use std::time::Instant;
 
 use glam::Vec3;
 use renderbender::{
-    camera::Camera, color::Color, film::Film, light::Light, material::Material, render::render,
-    scene::Scene, shapes::Mesh,
+    camera::Camera,
+    color::Color,
+    film::Film,
+    light::Light,
+    material::Material,
+    render::{render, render_heatmap},
+    scene::Scene,
+    shapes::Mesh,
 };
 
 // a lidded vase on a pedestal in front of a curved backdrop, modelled in
@@ -56,6 +62,8 @@ const CAMERAS: [CameraSpec; 3] = [
 
 fn main() {
     let use_bvh = !std::env::args().any(|arg| arg == "--no-bvh");
+    let heatmap = std::env::args().any(|arg| arg == "--heatmap");
+    assert!(use_bvh || !heatmap, "--heatmap needs the bvh on");
     println!("bvh: {}", if use_bvh { "on" } else { "off" });
 
     let mut scene = Scene::new(BACKGROUND, 0.15);
@@ -98,9 +106,15 @@ fn main() {
         let mut film = Film::new(WIDTH, HEIGHT);
         let camera = Camera::new(spec.eye, spec.target, Vec3::Y, spec.vfov_deg, film.aspect());
 
-        let path = format!("{OUTPUT_DIR}/vase_{}.png", spec.name);
+        let suffix = if heatmap { "_heatmap" } else { "" };
+        let path = format!("{OUTPUT_DIR}/vase_{}{suffix}.png", spec.name);
         let start = Instant::now();
-        render(&camera, &mut film, &scene);
+        if heatmap {
+            let max = render_heatmap(&camera, &mut film, &scene);
+            println!("hottest pixel: {max} bvh nodes");
+        } else {
+            render(&camera, &mut film, &scene);
+        }
         let elapsed = start.elapsed();
         film.save(&path);
 

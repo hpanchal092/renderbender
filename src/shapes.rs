@@ -32,4 +32,9 @@ pub trait Shape: Send + Sync {
     fn occluded(&self, ray: &Ray, t_min: f32, t_max: f32) -> bool {
         self.hit(ray, t_min, t_max).is_some()
     }
+
+    // how many bvh nodes a call to hit would visit, 0 for shapes without a bvh
+    fn bvh_visits(&self, _ray: &Ray, _t_min: f32, _t_max: f32) -> u32 {
+        0
+    }
 }
