@@ -108,15 +108,18 @@ impl Node {
         }
     }
 
+    // adds the number of nodes whose box the ray was tested against to visits
     pub fn hit(
         &self,
         triangle: &impl Fn(usize) -> Triangle,
         ray: &Ray,
         t_min: f32,
         t_max: f32,
+        visits: &mut u32,
     ) -> Option<BvhHit> {
+        *visits += 1;
         self.bounds().hit(ray, t_min, t_max)?;
-        self.hit_inside(triangle, ray, t_min, t_max)
+        self.hit_inside(triangle, ray, t_min, t_max, visits)
     }
 
     // assumes the ray already hit this node's box
@@ -126,28 +129,34 @@ impl Node {
         ray: &Ray,
         t_min: f32,
         t_max: f32,
+        visits: &mut u32,
     ) -> Option<BvhHit> {
         match self {
             Node::Leaf { first, count, .. } => {
                 nearest(*first..*first + *count, triangle, ray, t_min, t_max)
             }
             Node::Interior { left, right, .. } => {
+                *visits += 2;
                 let t_left = left.bounds().hit(ray, t_min, t_max);
                 let t_right = right.bounds().hit(ray, t_min, t_max);
 
                 let (near, far, t_far) = match (t_left, t_right) {
                     (None, None) => return None,
-                    (Some(_), None) => return left.hit_inside(triangle, ray, t_min, t_max),
-                    (None, Some(_)) => return right.hit_inside(triangle, ray, t_min, t_max),
+                    (Some(_), None) => return left.hit_inside(triangle, ray, t_min, t_max, visits),
+                    (None, Some(_)) => {
+                        return right.hit_inside(triangle, ray, t_min, t_max, visits);
+                    }
                     (Some(l), Some(r)) if l <= r => (left, right, r),
                     (Some(l), Some(_)) => (right, left, l),
                 };
 
-                match near.hit_inside(triangle, ray, t_min, t_max) {
-                    None => far.hit_inside(triangle, ray, t_min, t_max),
+                match near.hit_inside(triangle, ray, t_min, t_max, visits) {
+                    None => far.hit_inside(triangle, ray, t_min, t_max, visits),
                     Some(hit) if hit.t < t_far => Some(hit),
                     // the boxes can overlap, so the far one may still have something closer
-                    Some(hit) => far.hit_inside(triangle, ray, t_min, hit.t).or(Some(hit)),
+                    Some(hit) => far
+                        .hit_inside(triangle, ray, t_min, hit.t, visits)
+                        .or(Some(hit)),
                 }
             }
         }
@@ -288,6 +297,40 @@ mod tests {
         // sliding along inside the plane
         let along = Ray::new(Vec3::new(-1.0, 0.0, 0.5), Vec3::X);
         assert!(flat.hit(&along, 0.0, 100.0).is_some());
+    }
+
+    // --- visit counts ---
+
+    fn count_visits(ray: &Ray, faces: u32) -> u32 {
+        let (vertices, mut faces) = strip(faces);
+        let root = Node::build(&vertices, &mut faces);
+        let triangle = |i: usize| {
+            let [a, b, c] = faces[i].map(|v| vertices[v as usize]);
+            Triangle::new(a, b, c)
+        };
+        let mut visits = 0;
+        root.hit(&triangle, ray, 0.0, 100.0, &mut visits);
+        visits
+    }
+
+    #[test]
+    fn missing_the_root_is_one_visit() {
+        let ray = Ray::new(Vec3::new(0.5, 5.0, 5.0), Vec3::NEG_Z);
+        assert_eq!(count_visits(&ray, 100), 1);
+    }
+
+    #[test]
+    fn single_leaf_is_one_visit() {
+        let ray = Ray::new(Vec3::new(0.25, 0.25, 5.0), Vec3::NEG_Z);
+        assert_eq!(count_visits(&ray, 4), 1);
+    }
+
+    #[test]
+    fn each_level_visits_both_children() {
+        // 8 faces make a root and two leaves, 16 add one more level
+        let ray = Ray::new(Vec3::new(0.25, 0.25, 5.0), Vec3::NEG_Z);
+        assert_eq!(count_visits(&ray, 8), 3);
+        assert_eq!(count_visits(&ray, 16), 5);
     }
 
     // --- building ---

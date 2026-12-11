@@ -7,7 +7,7 @@ use renderbender::{
     film::Film,
     light::Light,
     material::{Material, MaterialId},
-    render::render,
+    render::{render, render_heatmap},
     scene::Scene,
     shapes::{Mesh, Plane},
 };
@@ -47,6 +47,8 @@ fn spot(material: MaterialId) -> Mesh {
 
 fn main() {
     let use_bvh = !std::env::args().any(|arg| arg == "--no-bvh");
+    let heatmap = std::env::args().any(|arg| arg == "--heatmap");
+    assert!(use_bvh || !heatmap, "--heatmap needs the bvh on");
     println!("bvh: {}", if use_bvh { "on" } else { "off" });
 
     let mut scene = Scene::new(SKY, 0.2);
@@ -79,10 +81,19 @@ fn main() {
         film.aspect(),
     );
 
-    let path = "pics/examples/spot/spot.png";
+    let path = if heatmap {
+        "pics/examples/spot/spot_heatmap.png"
+    } else {
+        "pics/examples/spot/spot.png"
+    };
     std::fs::create_dir_all("pics/examples/spot").unwrap();
     let start = Instant::now();
-    render(&camera, &mut film, &scene);
+    if heatmap {
+        let max = render_heatmap(&camera, &mut film, &scene);
+        println!("hottest pixel: {max} bvh nodes");
+    } else {
+        render(&camera, &mut film, &scene);
+    }
     let elapsed = start.elapsed();
     film.save(path);
 

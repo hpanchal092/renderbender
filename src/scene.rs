@@ -56,6 +56,14 @@ impl Scene {
             .min_by(|a, b| a.t.total_cmp(&b.t))
     }
 
+    // how many bvh nodes nearest_hit visits, over all the shapes
+    pub fn bvh_visits(&self, ray: &Ray, t_min: f32, t_max: f32) -> u32 {
+        self.shapes
+            .iter()
+            .map(|obj| obj.bvh_visits(ray, t_min, t_max))
+            .sum()
+    }
+
     // true if anything blocks the ray with t in [t_min, t_max)
     pub fn occluded(&self, ray: &Ray, t_min: f32, t_max: f32) -> bool {
         self.shapes
