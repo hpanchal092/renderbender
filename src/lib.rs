@@ -1,3 +1,6 @@
+#[cfg(all(feature = "heatmap", feature = "no-bvh"))]
+compile_error!("heatmap needs the bvh, so it can't be combined with no-bvh");
+
 pub mod camera;
 pub mod color;
 pub mod film;

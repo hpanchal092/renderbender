@@ -7,7 +7,7 @@ use renderbender::{
     film::Film,
     light::Light,
     material::{Material, MaterialId},
-    render::{render, render_heatmap},
+    render::render,
     scene::Scene,
     shapes::{Mesh, Plane},
 };
@@ -30,7 +30,7 @@ const SKY: Color = Color::rgb(150, 190, 235);
 /// Loads Spot and stands it on the y = 0 ground, turned towards the camera.
 ///
 /// This is Spot's coarse control mesh (372 triangles) rather than the full
-/// 5856 triangle version, so it stays fast with `--no-bvh`.
+/// 5856 triangle version, so it stays fast with the bvh off.
 ///
 /// The file is already y-up and about 1.8 units long along z, with the
 /// hooves at y = -0.759, so it only needs lifting and turning. The file has
@@ -46,20 +46,13 @@ fn spot(material: MaterialId) -> Mesh {
 }
 
 fn main() {
-    let use_bvh = !std::env::args().any(|arg| arg == "--no-bvh");
-    let heatmap = std::env::args().any(|arg| arg == "--heatmap");
-    assert!(use_bvh || !heatmap, "--heatmap needs the bvh on");
-    println!("bvh: {}", if use_bvh { "on" } else { "off" });
-
     let mut scene = Scene::new(SKY, 0.2);
 
     let ground = scene.add_material(Material::matte(GROUND));
     scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, ground));
 
     let cream = scene.add_material(Material::glossy(CREAM, HIGHLIGHT, 30));
-    let mut spot = spot(cream);
-    spot.set_use_bvh(use_bvh);
-    scene.add_shape(spot);
+    scene.add_shape(spot(cream));
 
     // key light high and to the left, a cool fill from the right
     scene.add_light(Light::new(
@@ -81,19 +74,14 @@ fn main() {
         film.aspect(),
     );
 
-    let path = if heatmap {
+    let path = if cfg!(feature = "heatmap") {
         "pics/examples/spot/spot_heatmap.png"
     } else {
         "pics/examples/spot/spot.png"
     };
     std::fs::create_dir_all("pics/examples/spot").unwrap();
     let start = Instant::now();
-    if heatmap {
-        let max = render_heatmap(&camera, &mut film, &scene);
-        println!("hottest pixel: {max} bvh nodes");
-    } else {
-        render(&camera, &mut film, &scene);
-    }
+    render(&camera, &mut film, &scene);
     let elapsed = start.elapsed();
     film.save(path);
 

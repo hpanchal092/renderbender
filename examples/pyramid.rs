@@ -7,7 +7,7 @@ use renderbender::{
     film::Film,
     light::Light,
     material::{Material, MaterialId},
-    render::{render, render_heatmap},
+    render::render,
     scene::Scene,
     shapes::{Mesh, Plane},
 };
@@ -95,22 +95,16 @@ fn hard_pyramid(center: Vec3, half_width: f32, height: f32, material: MaterialId
 }
 
 fn main() {
-    let use_bvh = !std::env::args().any(|arg| arg == "--no-bvh");
-    let heatmap = std::env::args().any(|arg| arg == "--heatmap");
-    assert!(use_bvh || !heatmap, "--heatmap needs the bvh on");
-    println!("bvh: {}", if use_bvh { "on" } else { "off" });
-
     let mut scene = Scene::new(SKY, 0.2);
 
     let ground = scene.add_material(Material::matte(GROUND));
     scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, ground));
 
     let material = scene.add_material(Material::glossy(SANDSTONE, HIGHLIGHT, 30));
-    for mut pyramid in [
+    for pyramid in [
         hard_pyramid(Vec3::new(-1.4, 0.0, 0.0), 1.0, 1.6, material),
         smooth_pyramid(Vec3::new(1.4, 0.0, 0.0), 1.0, 1.6, material),
     ] {
-        pyramid.set_use_bvh(use_bvh);
         scene.add_shape(pyramid);
     }
 
@@ -139,19 +133,14 @@ fn main() {
         film.aspect(),
     );
 
-    let path = if heatmap {
+    let path = if cfg!(feature = "heatmap") {
         "pics/examples/pyramid/pyramids_heatmap.png"
     } else {
         "pics/examples/pyramid/pyramids.png"
     };
     std::fs::create_dir_all("pics/examples/pyramid").unwrap();
     let start = Instant::now();
-    if heatmap {
-        let max = render_heatmap(&camera, &mut film, &scene);
-        println!("hottest pixel: {max} bvh nodes");
-    } else {
-        render(&camera, &mut film, &scene);
-    }
+    render(&camera, &mut film, &scene);
     let elapsed = start.elapsed();
     film.save(path);
 

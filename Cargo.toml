@@ -14,3 +14,5 @@ debug = true
 
 [features]
 multithreading = ["dep:rayon"]
+no-bvh = []
+heatmap = []

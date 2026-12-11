@@ -12,6 +12,9 @@ use crate::{
     },
 };
 
+// with the bvh off every ray tests every face
+const USE_BVH: bool = !cfg!(feature = "no-bvh");
+
 pub struct Mesh {
     vertices: Vec<Vec3>,  // the vertex table: one point per vertex
     faces: Vec<[u32; 3]>, // the index table: three vertex indices per face
@@ -19,7 +22,6 @@ pub struct Mesh {
     uvs: Vec<Vec2>,       // texture coords, one per vertex, or empty if the mesh has none
     material: MaterialId, // index into the scene's materials
     bvh: Node,
-    use_bvh: bool,
 }
 
 impl Mesh {
@@ -38,7 +40,6 @@ impl Mesh {
             uvs: Vec::new(),
             material,
             bvh: Node::build(&[], &mut []),
-            use_bvh: true,
         };
         // (v, vt, vn) as 0-based indices into the obj tables -> mesh vertex index
         let mut unique: HashMap<(usize, Option<usize>, Option<usize>), u32> = HashMap::new();
@@ -116,7 +117,6 @@ impl Mesh {
             uvs: Vec::new(),
             material,
             bvh: Node::build(&[], &mut []),
-            use_bvh: true,
         };
         mesh.compute_vertex_normals();
         mesh.rebuild_bvh();
@@ -133,11 +133,6 @@ impl Mesh {
             *n = normal_m.transform_vector3(*n).normalize_or_zero();
         }
         self.rebuild_bvh();
-    }
-
-    // with the bvh off every ray tests every face
-    pub fn set_use_bvh(&mut self, on: bool) {
-        self.use_bvh = on;
     }
 
     fn rebuild_bvh(&mut self) {
@@ -172,7 +167,7 @@ impl Mesh {
 impl Shape for Mesh {
     fn hit(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<Hit> {
         let triangle = |i| self.triangle(i);
-        let best = if self.use_bvh {
+        let best = if USE_BVH {
             self.bvh.hit(&triangle, ray, t_min, t_max, &mut 0)
         } else {
             bvh::nearest(0..self.faces.len(), &triangle, ray, t_min, t_max)
@@ -216,7 +211,7 @@ impl Shape for Mesh {
 
     fn bvh_visits(&self, ray: &Ray, t_min: f32, t_max: f32) -> u32 {
         let mut visits = 0;
-        if self.use_bvh {
+        if USE_BVH {
             self.bvh
                 .hit(&|i| self.triangle(i), ray, t_min, t_max, &mut visits);
         }
@@ -225,7 +220,7 @@ impl Shape for Mesh {
 
     fn occluded(&self, ray: &Ray, t_min: f32, t_max: f32) -> bool {
         let triangle = |i| self.triangle(i);
-        if self.use_bvh {
+        if USE_BVH {
             self.bvh.occluded(&triangle, ray, t_min, t_max)
         } else {
             (0..self.faces.len()).any(|i| triangle(i).hit(ray, t_min, t_max).is_some())
@@ -494,7 +489,8 @@ mod tests {
 
     #[test]
     fn bvh_matches_testing_every_face() {
-        let mut mesh = Mesh::load_obj_from_path("assets/spot_low.obj", TEST_MAT);
+        let mesh = Mesh::load_obj_from_path("assets/spot_low.obj", TEST_MAT);
+        let triangle = |i| mesh.triangle(i);
         let mut hits = 0;
 
         for dir in [Vec3::NEG_Z, Vec3::X, Vec3::NEG_Y, Vec3::new(0.3, -0.5, 0.8)] {
@@ -504,13 +500,11 @@ mod tests {
                     let offset = (u * i as f32 + v * j as f32) * 0.06;
                     let ray = Ray::new(offset - dir * 5.0, dir);
 
-                    mesh.set_use_bvh(true);
-                    let fast = mesh.hit(&ray, 0.0, 100.0).map(|h| h.t);
-                    let fast_occluded = mesh.occluded(&ray, 0.0, 100.0);
-                    mesh.set_use_bvh(false);
-                    let slow = mesh.hit(&ray, 0.0, 100.0).map(|h| h.t);
+                    let fast = mesh.bvh.hit(&triangle, &ray, 0.0, 100.0, &mut 0);
+                    let slow = bvh::nearest(0..mesh.faces.len(), &triangle, &ray, 0.0, 100.0);
+                    let fast_occluded = mesh.bvh.occluded(&triangle, &ray, 0.0, 100.0);
 
-                    assert_eq!(fast, slow, "{ray}");
+                    assert_eq!(fast.map(|h| h.t), slow.as_ref().map(|h| h.t), "{ray}");
                     assert_eq!(fast_occluded, slow.is_some(), "{ray}");
                     assert_eq!(mesh.occluded(&ray, 0.0, 100.0), slow.is_some(), "{ray}");
                     hits += slow.is_some() as u32;
@@ -521,11 +515,9 @@ mod tests {
     }
 
     #[test]
-    fn bvh_visits_is_zero_with_bvh_off() {
-        let mut mesh = square();
-        assert_eq!(mesh.bvh_visits(&ray_down_at(0.5, 0.25), 0.0, 100.0), 1);
-        mesh.set_use_bvh(false);
-        assert_eq!(mesh.bvh_visits(&ray_down_at(0.5, 0.25), 0.0, 100.0), 0);
+    fn bvh_visits_counts_nodes() {
+        let visits = square().bvh_visits(&ray_down_at(0.5, 0.25), 0.0, 100.0);
+        assert_eq!(visits, if USE_BVH { 1 } else { 0 });
     }
 
     #[test]
@@ -538,13 +530,10 @@ mod tests {
 
     #[test]
     fn occluded_respects_t_range() {
-        let mut mesh = square();
-        for on in [true, false] {
-            mesh.set_use_bvh(on);
-            assert!(mesh.occluded(&ray_down_at(0.5, 0.25), 0.0, 100.0));
-            assert!(!mesh.occluded(&ray_down_at(0.5, 0.25), 0.0, 3.0));
-            assert!(!mesh.occluded(&ray_down_at(0.5, 0.25), 6.0, 100.0));
-        }
+        let mesh = square();
+        assert!(mesh.occluded(&ray_down_at(0.5, 0.25), 0.0, 100.0));
+        assert!(!mesh.occluded(&ray_down_at(0.5, 0.25), 0.0, 3.0));
+        assert!(!mesh.occluded(&ray_down_at(0.5, 0.25), 6.0, 100.0));
     }
 
     // --- obj loading ---

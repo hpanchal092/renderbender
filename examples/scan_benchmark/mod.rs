@@ -26,7 +26,6 @@ pub struct SceneSpec {
 }
 
 struct Options {
-    use_bvh: bool,
     width: u32,
     height: u32,
     repeat: u32,
@@ -35,7 +34,6 @@ struct Options {
 impl Options {
     fn parse(name: &str) -> Result<Option<Self>, Box<dyn Error>> {
         let mut options = Self {
-            use_bvh: true,
             width: 64,
             height: 40,
             repeat: 1,
@@ -43,7 +41,6 @@ impl Options {
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                "--no-bvh" => options.use_bvh = false,
                 "--size" => {
                     let size = args.next().ok_or("--size requires WIDTHxHEIGHT")?;
                     let (width, height) =
@@ -55,8 +52,8 @@ impl Options {
                     options.repeat = args.next().ok_or("--repeat requires a count")?.parse()?;
                 }
                 "--help" | "-h" => {
-                    println!("Usage: {name} [--no-bvh] [--size WIDTHxHEIGHT] [--repeat COUNT]");
-                    println!("Defaults: BVH on, 64x40, one render");
+                    println!("Usage: {name} [--size WIDTHxHEIGHT] [--repeat COUNT]");
+                    println!("Defaults: 64x40, one render");
                     return Ok(None);
                 }
                 _ => return Err(format!("unknown argument {arg:?}; see --help").into()),
@@ -69,7 +66,7 @@ impl Options {
     }
 }
 
-fn build_scene(spec: &SceneSpec, use_bvh: bool) -> Scene {
+fn build_scene(spec: &SceneSpec) -> Scene {
     let mut scene = Scene::new(spec.backdrop_color, 0.20);
     let model = scene.add_material(Material::glossy(spec.model_color, Color::gray(85), 28));
     let floor = scene.add_material(Material::matte(spec.floor_color));
@@ -82,7 +79,6 @@ fn build_scene(spec: &SceneSpec, use_bvh: bool) -> Scene {
         * Mat4::from_translation(-spec.base_center)
         * Mat4::from_rotation_x(FRAC_PI_2);
     mesh.transform(placement);
-    mesh.set_use_bvh(use_bvh);
     scene.add_shape(mesh);
 
     scene.add_shape(Plane::from_point_normal(Vec3::ZERO, Vec3::Y, floor));
@@ -111,12 +107,20 @@ pub fn run(spec: SceneSpec) -> Result<(), Box<dyn Error>> {
     };
     let name = spec.name;
     let Options {
-        use_bvh,
         width,
         height,
         repeat,
     } = options;
-    let bvh = if use_bvh { "on" } else { "off" };
+    let bvh = if cfg!(feature = "no-bvh") {
+        "off"
+    } else {
+        "on"
+    };
+    let suffix = if cfg!(feature = "heatmap") {
+        "_heatmap"
+    } else {
+        ""
+    };
     let mt = if cfg!(feature = "multithreading") {
         "on"
     } else {
@@ -130,7 +134,7 @@ pub fn run(spec: SceneSpec) -> Result<(), Box<dyn Error>> {
     let workers = 1;
 
     println!("{name} {width}x{height} | multithreading {mt} ({workers} workers) | BVH {bvh}");
-    let scene = build_scene(&spec, use_bvh);
+    let scene = build_scene(&spec);
     let mut film = Film::new(width, height);
     let camera = Camera::new(spec.eye, spec.target, Vec3::Y, spec.vfov, film.aspect());
 
@@ -148,7 +152,7 @@ pub fn run(spec: SceneSpec) -> Result<(), Box<dyn Error>> {
 
     let output_dir = format!("pics/examples/{name}");
     fs::create_dir_all(&output_dir)?;
-    let output = format!("{output_dir}/{name}_mt-{mt}_bvh-{bvh}_{width}x{height}.png");
+    let output = format!("{output_dir}/{name}_mt-{mt}_bvh-{bvh}_{width}x{height}{suffix}.png");
     film.save(&output);
     println!("Wrote {output}");
     Ok(())

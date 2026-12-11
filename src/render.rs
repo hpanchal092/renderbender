@@ -70,6 +70,12 @@ fn fill_film(film: &mut Film, colors: impl Iterator<Item = Color>) {
 }
 
 pub fn render(camera: &Camera, film: &mut Film, scene: &Scene) {
+    if cfg!(feature = "heatmap") {
+        let max = render_heatmap(camera, film, scene);
+        println!("hottest pixel: {max} bvh nodes");
+        return;
+    }
+
     // for y in 0..film.height() {
     //     for x in 0..film.width() {
     //         let (s, t) = pixel_to_uv(x, y, film.width(), film.height());
@@ -117,7 +123,7 @@ fn heat_color(heat: f32) -> Color {
 // colors each pixel by how many bvh nodes its camera ray visits, shadow rays aren't counted
 //
 // the hottest color is the highest count in the image, which is returned
-pub fn render_heatmap(camera: &Camera, film: &mut Film, scene: &Scene) -> u32 {
+fn render_heatmap(camera: &Camera, film: &mut Film, scene: &Scene) -> u32 {
     let visits = trace_pixels(camera, film.width(), film.height(), |ray| {
         scene.bvh_visits(ray, 0.0, f32::INFINITY)
     });
