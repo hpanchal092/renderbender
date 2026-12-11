@@ -1,0 +1,5 @@
+scene,multithreading,threads,bvh,resolution,runs,mean_s,median_s,min_s,max_s,stdev_s
+drill,on,16,on,1280x800,10,0.0727,0.0725,0.066,0.080,0.0040
+drill,off,1,on,1280x800,10,0.4331,0.4255,0.409,0.502,0.0272
+drill,on,16,off,1280x800,3,19.4327,19.3400,19.327,19.631,0.1719
+drill,off,1,off,1280x800,3,250.9017,255.0560,240.414,257.235,9.1477
