@@ -1,0 +1,491 @@
+<?xml version="1.0" standalone="no"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg version="1.1" width="1200" height="822" onload="init(evt)" viewBox="0 0 1200 822" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:fg="http://github.com/jonhoo/inferno"><!--Flame graph stack visualization. See https://github.com/brendangregg/FlameGraph for latest version, and http://www.brendangregg.com/flamegraphs.html for examples.--><!--NOTES: --><defs><linearGradient id="background" y1="0" y2="1" x1="0" x2="0"><stop stop-color="#eeeeee" offset="5%"/><stop stop-color="#eeeeb0" offset="95%"/></linearGradient></defs><style type="text/css">
+text { font-family:monospace; font-size:12px }
+#title { text-anchor:middle; font-size:17px; }
+#matched { text-anchor:end; }
+#search { text-anchor:end; opacity:0.1; cursor:pointer; }
+#search:hover, #search.show { opacity:1; }
+#subtitle { text-anchor:middle; font-color:rgb(160,160,160); }
+#unzoom { cursor:pointer; }
+#frames > *:hover { stroke:black; stroke-width:0.5; cursor:pointer; }
+.hide { display:none; }
+.parent { opacity:0.5; }
+</style><script type="text/ecmascript"><![CDATA[
+        var nametype = 'Function:';
+        var fontsize = 12;
+        var fontwidth = 0.59;
+        var xpad = 10;
+        var inverted = false;
+        var searchcolor = 'rgb(230,0,230)';
+        var fluiddrawing = true;
+        var truncate_text_right = false;
+    ]]><![CDATA["use strict";
+var details, searchbtn, unzoombtn, matchedtxt, svg, searching, frames, known_font_width;
+function init(evt) {
+    details = document.getElementById("details").firstChild;
+    searchbtn = document.getElementById("search");
+    unzoombtn = document.getElementById("unzoom");
+    matchedtxt = document.getElementById("matched");
+    svg = document.getElementsByTagName("svg")[0];
+    frames = document.getElementById("frames");
+    known_font_width = get_monospace_width(frames);
+    total_samples = parseInt(frames.attributes.total_samples.value);
+    searching = 0;
+
+    // Use GET parameters to restore a flamegraph's state.
+    var restore_state = function() {
+        var params = get_params();
+        if (params.x && params.y)
+            zoom(find_group(document.querySelector('[*|x="' + params.x + '"][y="' + params.y + '"]')));
+        if (params.s)
+            search(params.s);
+    };
+
+    if (fluiddrawing) {
+        // Make width dynamic so the SVG fits its parent's width.
+        svg.removeAttribute("width");
+        // Edge requires us to have a viewBox that gets updated with size changes.
+        var isEdge = /Edge\/\d./i.test(navigator.userAgent);
+        if (!isEdge) {
+            svg.removeAttribute("viewBox");
+        }
+        var update_for_width_change = function() {
+            if (isEdge) {
+                svg.attributes.viewBox.value = "0 0 " + svg.width.baseVal.value + " " + svg.height.baseVal.value;
+            }
+
+            // Keep consistent padding on left and right of frames container.
+            frames.attributes.width.value = svg.width.baseVal.value - xpad * 2;
+
+            // Text truncation needs to be adjusted for the current width.
+            update_text_for_elements(frames.children);
+
+            // Keep search elements at a fixed distance from right edge.
+            var svgWidth = svg.width.baseVal.value;
+            searchbtn.attributes.x.value = svgWidth - xpad;
+            matchedtxt.attributes.x.value = svgWidth - xpad;
+        };
+        window.addEventListener('resize', function() {
+            update_for_width_change();
+        });
+        // This needs to be done asynchronously for Safari to work.
+        setTimeout(function() {
+            unzoom();
+            update_for_width_change();
+            restore_state();
+        }, 0);
+    } else {
+        restore_state();
+    }
+}
+// event listeners
+window.addEventListener("click", function(e) {
+    var target = find_group(e.target);
+    if (target) {
+        if (target.nodeName == "a") {
+            if (e.ctrlKey === false) return;
+            e.preventDefault();
+        }
+        if (target.classList.contains("parent")) unzoom();
+        zoom(target);
+
+        // set parameters for zoom state
+        var el = target.querySelector("rect");
+        if (el && el.attributes && el.attributes.y && el.attributes["fg:x"]) {
+            var params = get_params()
+            params.x = el.attributes["fg:x"].value;
+            params.y = el.attributes.y.value;
+            history.replaceState(null, null, parse_params(params));
+        }
+    }
+    else if (e.target.id == "unzoom") {
+        unzoom();
+
+        // remove zoom state
+        var params = get_params();
+        if (params.x) delete params.x;
+        if (params.y) delete params.y;
+        history.replaceState(null, null, parse_params(params));
+    }
+    else if (e.target.id == "search") search_prompt();
+}, false)
+// mouse-over for info
+// show
+window.addEventListener("mouseover", function(e) {
+    var target = find_group(e.target);
+    if (target) details.nodeValue = nametype + " " + g_to_text(target);
+}, false)
+// clear
+window.addEventListener("mouseout", function(e) {
+    var target = find_group(e.target);
+    if (target) details.nodeValue = ' ';
+}, false)
+// ctrl-F for search
+window.addEventListener("keydown",function (e) {
+    if (e.keyCode === 114 || (e.ctrlKey && e.keyCode === 70)) {
+        e.preventDefault();
+        search_prompt();
+    }
+}, false)
+// functions
+function get_params() {
+    var params = {};
+    var paramsarr = window.location.search.substr(1).split('&');
+    for (var i = 0; i < paramsarr.length; ++i) {
+        var tmp = paramsarr[i].split("=");
+        if (!tmp[0] || !tmp[1]) continue;
+        params[tmp[0]]  = decodeURIComponent(tmp[1]);
+    }
+    return params;
+}
+function parse_params(params) {
+    var uri = "?";
+    for (var key in params) {
+        uri += key + '=' + encodeURIComponent(params[key]) + '&';
+    }
+    if (uri.slice(-1) == "&")
+        uri = uri.substring(0, uri.length - 1);
+    if (uri == '?')
+        uri = window.location.href.split('?')[0];
+    return uri;
+}
+function find_child(node, selector) {
+    var children = node.querySelectorAll(selector);
+    if (children.length) return children[0];
+    return;
+}
+function find_group(node) {
+    var parent = node.parentElement;
+    if (!parent) return;
+    if (parent.id == "frames") return node;
+    return find_group(parent);
+}
+function orig_save(e, attr, val) {
+    if (e.attributes["fg:orig_" + attr] != undefined) return;
+    if (e.attributes[attr] == undefined) return;
+    if (val == undefined) val = e.attributes[attr].value;
+    e.setAttribute("fg:orig_" + attr, val);
+}
+function orig_load(e, attr) {
+    if (e.attributes["fg:orig_"+attr] == undefined) return;
+    e.attributes[attr].value = e.attributes["fg:orig_" + attr].value;
+    e.removeAttribute("fg:orig_" + attr);
+}
+function g_to_text(e) {
+    var text = find_child(e, "title").firstChild.nodeValue;
+    return (text)
+}
+function g_to_func(e) {
+    var func = g_to_text(e);
+    // if there's any manipulation we want to do to the function
+    // name before it's searched, do it here before returning.
+    return (func);
+}
+function get_monospace_width(frames) {
+    // Given the id="frames" element, return the width of text characters if
+    // this is a monospace font, otherwise return 0.
+    text = find_child(frames.children[0], "text");
+    originalContent = text.textContent;
+    text.textContent = "!";
+    bangWidth = text.getComputedTextLength();
+    text.textContent = "W";
+    wWidth = text.getComputedTextLength();
+    text.textContent = originalContent;
+    if (bangWidth === wWidth) {
+        return bangWidth;
+    } else {
+        return 0;
+    }
+}
+function update_text_for_elements(elements) {
+    // In order to render quickly in the browser, you want to do one pass of
+    // reading attributes, and one pass of mutating attributes. See
+    // https://web.dev/avoid-large-complex-layouts-and-layout-thrashing/ for details.
+
+    // Fall back to inefficient calculation, if we're variable-width font.
+    // TODO This should be optimized somehow too.
+    if (known_font_width === 0) {
+        for (var i = 0; i < elements.length; i++) {
+            update_text(elements[i]);
+        }
+        return;
+    }
+
+    var textElemNewAttributes = [];
+    for (var i = 0; i < elements.length; i++) {
+        var e = elements[i];
+        var r = find_child(e, "rect");
+        var t = find_child(e, "text");
+        var w = parseFloat(r.attributes.width.value) * frames.attributes.width.value / 100 - 3;
+        var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+        var newX = format_percent((parseFloat(r.attributes.x.value) + (100 * 3 / frames.attributes.width.value)));
+
+        // Smaller than this size won't fit anything
+        if (w < 2 * known_font_width) {
+            textElemNewAttributes.push([newX, ""]);
+            continue;
+        }
+
+        // Fit in full text width
+        if (txt.length * known_font_width < w) {
+            textElemNewAttributes.push([newX, txt]);
+            continue;
+        }
+
+        var substringLength = Math.floor(w / known_font_width) - 2;
+        if (truncate_text_right) {
+            // Truncate the right side of the text.
+            textElemNewAttributes.push([newX, txt.substring(0, substringLength) + ".."]);
+            continue;
+        } else {
+            // Truncate the left side of the text.
+            textElemNewAttributes.push([newX, ".." + txt.substring(txt.length - substringLength, txt.length)]);
+            continue;
+        }
+    }
+
+    console.assert(textElemNewAttributes.length === elements.length, "Resize failed, please file a bug at https://github.com/jonhoo/inferno/");
+
+    // Now that we know new textContent, set it all in one go so we don't refresh a bazillion times.
+    for (var i = 0; i < elements.length; i++) {
+        var e = elements[i];
+        var values = textElemNewAttributes[i];
+        var t = find_child(e, "text");
+        t.attributes.x.value = values[0];
+        t.textContent = values[1];
+    }
+}
+
+function update_text(e) {
+    var r = find_child(e, "rect");
+    var t = find_child(e, "text");
+    var w = parseFloat(r.attributes.width.value) * frames.attributes.width.value / 100 - 3;
+    var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+    t.attributes.x.value = format_percent((parseFloat(r.attributes.x.value) + (100 * 3 / frames.attributes.width.value)));
+
+    // Smaller than this size won't fit anything
+    if (w < 2 * fontsize * fontwidth) {
+        t.textContent = "";
+        return;
+    }
+    t.textContent = txt;
+    // Fit in full text width
+    if (t.getComputedTextLength() < w)
+        return;
+    if (truncate_text_right) {
+        // Truncate the right side of the text.
+        for (var x = txt.length - 2; x > 0; x--) {
+            if (t.getSubStringLength(0, x + 2) <= w) {
+                t.textContent = txt.substring(0, x) + "..";
+                return;
+            }
+        }
+    } else {
+        // Truncate the left side of the text.
+        for (var x = 2; x < txt.length; x++) {
+            if (t.getSubStringLength(x - 2, txt.length) <= w) {
+                t.textContent = ".." + txt.substring(x, txt.length);
+                return;
+            }
+        }
+    }
+    t.textContent = "";
+}
+// zoom
+function zoom_reset(e) {
+    if (e.tagName == "rect") {
+        e.attributes.x.value = format_percent(100 * parseInt(e.attributes["fg:x"].value) / total_samples);
+        e.attributes.width.value = format_percent(100 * parseInt(e.attributes["fg:w"].value) / total_samples);
+    }
+    if (e.childNodes == undefined) return;
+    for(var i = 0, c = e.childNodes; i < c.length; i++) {
+        zoom_reset(c[i]);
+    }
+}
+function zoom_child(e, x, zoomed_width_samples) {
+    if (e.tagName == "text") {
+        var parent_x = parseFloat(find_child(e.parentNode, "rect[x]").attributes.x.value);
+        e.attributes.x.value = format_percent(parent_x + (100 * 3 / frames.attributes.width.value));
+    } else if (e.tagName == "rect") {
+        e.attributes.x.value = format_percent(100 * (parseInt(e.attributes["fg:x"].value) - x) / zoomed_width_samples);
+        e.attributes.width.value = format_percent(100 * parseInt(e.attributes["fg:w"].value) / zoomed_width_samples);
+    }
+    if (e.childNodes == undefined) return;
+    for(var i = 0, c = e.childNodes; i < c.length; i++) {
+        zoom_child(c[i], x, zoomed_width_samples);
+    }
+}
+function zoom_parent(e) {
+    if (e.attributes) {
+        if (e.attributes.x != undefined) {
+            e.attributes.x.value = "0.0%";
+        }
+        if (e.attributes.width != undefined) {
+            e.attributes.width.value = "100.0%";
+        }
+    }
+    if (e.childNodes == undefined) return;
+    for(var i = 0, c = e.childNodes; i < c.length; i++) {
+        zoom_parent(c[i]);
+    }
+}
+function zoom(node) {
+    var attr = find_child(node, "rect").attributes;
+    var width = parseInt(attr["fg:w"].value);
+    var xmin = parseInt(attr["fg:x"].value);
+    var xmax = xmin + width;
+    var ymin = parseFloat(attr.y.value);
+    unzoombtn.classList.remove("hide");
+    var el = frames.children;
+    var to_update_text = [];
+    for (var i = 0; i < el.length; i++) {
+        var e = el[i];
+        var a = find_child(e, "rect").attributes;
+        var ex = parseInt(a["fg:x"].value);
+        var ew = parseInt(a["fg:w"].value);
+        // Is it an ancestor
+        if (!inverted) {
+            var upstack = parseFloat(a.y.value) > ymin;
+        } else {
+            var upstack = parseFloat(a.y.value) < ymin;
+        }
+        if (upstack) {
+            // Direct ancestor
+            if (ex <= xmin && (ex+ew) >= xmax) {
+                e.classList.add("parent");
+                zoom_parent(e);
+                to_update_text.push(e);
+            }
+            // not in current path
+            else
+                e.classList.add("hide");
+        }
+        // Children maybe
+        else {
+            // no common path
+            if (ex < xmin || ex >= xmax) {
+                e.classList.add("hide");
+            }
+            else {
+                zoom_child(e, xmin, width);
+                to_update_text.push(e);
+            }
+        }
+    }
+    update_text_for_elements(to_update_text);
+}
+function unzoom() {
+    unzoombtn.classList.add("hide");
+    var el = frames.children;
+    for(var i = 0; i < el.length; i++) {
+        el[i].classList.remove("parent");
+        el[i].classList.remove("hide");
+        zoom_reset(el[i]);
+    }
+    update_text_for_elements(el);
+}
+// search
+function reset_search() {
+    var el = document.querySelectorAll("#frames rect");
+    for (var i = 0; i < el.length; i++) {
+        orig_load(el[i], "fill")
+    }
+    var params = get_params();
+    delete params.s;
+    history.replaceState(null, null, parse_params(params));
+}
+function search_prompt() {
+    if (!searching) {
+        var term = prompt("Enter a search term (regexp " +
+            "allowed, eg: ^ext4_)", "");
+        if (term != null) {
+            search(term)
+        }
+    } else {
+        reset_search();
+        searching = 0;
+        searchbtn.classList.remove("show");
+        searchbtn.firstChild.nodeValue = "Search"
+        matchedtxt.classList.add("hide");
+        matchedtxt.firstChild.nodeValue = ""
+    }
+}
+function search(term) {
+    var re = new RegExp(term);
+    var el = frames.children;
+    var matches = new Object();
+    var maxwidth = 0;
+    for (var i = 0; i < el.length; i++) {
+        var e = el[i];
+        // Skip over frames which are either not visible, or below the zoomed-to frame
+        if (e.classList.contains("hide") || e.classList.contains("parent")) {
+            continue;
+        }
+        var func = g_to_func(e);
+        var rect = find_child(e, "rect");
+        if (func == null || rect == null)
+            continue;
+        // Save max width. Only works as we have a root frame
+        var w = parseInt(rect.attributes["fg:w"].value);
+        if (w > maxwidth)
+            maxwidth = w;
+        if (func.match(re)) {
+            // highlight
+            var x = parseInt(rect.attributes["fg:x"].value);
+            orig_save(rect, "fill");
+            rect.attributes.fill.value = searchcolor;
+            // remember matches
+            if (matches[x] == undefined) {
+                matches[x] = w;
+            } else {
+                if (w > matches[x]) {
+                    // overwrite with parent
+                    matches[x] = w;
+                }
+            }
+            searching = 1;
+        }
+    }
+    if (!searching)
+        return;
+    var params = get_params();
+    params.s = term;
+    history.replaceState(null, null, parse_params(params));
+
+    searchbtn.classList.add("show");
+    searchbtn.firstChild.nodeValue = "Reset Search";
+    // calculate percent matched, excluding vertical overlap
+    var count = 0;
+    var lastx = -1;
+    var lastw = 0;
+    var keys = Array();
+    for (k in matches) {
+        if (matches.hasOwnProperty(k))
+            keys.push(k);
+    }
+    // sort the matched frames by their x location
+    // ascending, then width descending
+    keys.sort(function(a, b){
+        return a - b;
+    });
+    // Step through frames saving only the biggest bottom-up frames
+    // thanks to the sort order. This relies on the tree property
+    // where children are always smaller than their parents.
+    for (var k in keys) {
+        var x = parseInt(keys[k]);
+        var w = matches[keys[k]];
+        if (x >= lastx + lastw) {
+            count += w;
+            lastx = x;
+            lastw = w;
+        }
+    }
+    // display matched percent
+    matchedtxt.classList.remove("hide");
+    var pct = 100 * count / maxwidth;
+    if (pct != 100) pct = pct.toFixed(1);
+    matchedtxt.firstChild.nodeValue = "Matched: " + pct + "%";
+}
+function format_percent(n) {
+    return n.toFixed(4) + "%";
+}
+]]></script><rect x="0" y="0" width="100%" height="822" fill="url(#background)"/><text id="title" fill="rgb(0,0,0)" x="50.0000%" y="24.00">Flame Graph</text><text id="details" fill="rgb(0,0,0)" x="10" y="805.00"> </text><text id="unzoom" class="hide" fill="rgb(0,0,0)" x="10" y="24.00">Reset Zoom</text><text id="search" fill="rgb(0,0,0)" x="1190" y="24.00">Search</text><text id="matched" fill="rgb(0,0,0)" x="1190" y="805.00"> </text><svg id="frames" x="10" width="1180" total_samples="2106978"><g><title>dragon.exe`alloc::vec::spec_from_iter_nested::impl$0::from_iter&lt;f32,core::iter::adapters::map::Map&lt;core::str::iter::SplitWhitespace,renderbender::shapes::mesh::impl$0::load_obj_from_path::closure_env$0&gt; &gt;(core::iter::adapters::map::Map (229 samples, 0.01%)</title><rect x="0.0350%" y="357" width="0.0109%" height="15" fill="rgb(227,0,7)" fg:x="737" fg:w="229"/><text x="0.2850%" y="367.50"></text></g><g><title>dragon.exe`core::iter::traits::iterator::Iterator::collect(core::iter::adapters::map::Map (618 samples, 0.03%)</title><rect x="0.0349%" y="405" width="0.0293%" height="15" fill="rgb(217,0,24)" fg:x="736" fg:w="618"/><text x="0.2849%" y="415.50"></text></g><g><title>dragon.exe`alloc::vec::impl$16::from_iter(core::iter::adapters::map::Map (618 samples, 0.03%)</title><rect x="0.0349%" y="389" width="0.0293%" height="15" fill="rgb(221,193,54)" fg:x="736" fg:w="618"/><text x="0.2849%" y="399.50"></text></g><g><title>dragon.exe`alloc::vec::spec_from_iter::impl$0::from_iter(core::iter::adapters::map::Map (618 samples, 0.03%)</title><rect x="0.0349%" y="373" width="0.0293%" height="15" fill="rgb(248,212,6)" fg:x="736" fg:w="618"/><text x="0.2849%" y="383.50"></text></g><g><title>dragon.exe`alloc::vec::spec_from_iter_nested::impl$0::from_iter&lt;f32,core::iter::adapters::map::Map&lt;core::str::iter::SplitWhitespace,renderbender::shapes::mesh::impl$0::load_obj_from_path::closure_env$2&gt; &gt;(core::iter::adapters::map::Map (388 samples, 0.02%)</title><rect x="0.0458%" y="357" width="0.0184%" height="15" fill="rgb(208,68,35)" fg:x="966" fg:w="388"/><text x="0.2958%" y="367.50"></text></g><g><title>`0x7FF93BF0E4C4 (952 samples, 0.05%)</title><rect x="0.0937%" y="229" width="0.0452%" height="15" fill="rgb(232,128,0)" fg:x="1975" fg:w="952"/><text x="0.3437%" y="239.50"></text></g><g><title>dragon.exe`core::cmp::impls::impl$9::eq(ref$&lt;slice2$&lt;u8&gt; &gt;*, ref$&lt;slice2$ (955 samples, 0.05%)</title><rect x="0.0937%" y="277" width="0.0453%" height="15" fill="rgb(207,160,47)" fg:x="1974" fg:w="955"/><text x="0.3437%" y="287.50"></text></g><g><title>dragon.exe`core::slice::cmp::impl$0::eq(ref$&lt;slice2$&lt;u8&gt; &gt;, ref$&lt;slice2$ (955 samples, 0.05%)</title><rect x="0.0937%" y="261" width="0.0453%" height="15" fill="rgb(228,23,34)" fg:x="1974" fg:w="955"/><text x="0.3437%" y="271.50"></text></g><g><title>dragon.exe`core::slice::cmp::impl$5::equal_same_length (955 samples, 0.05%)</title><rect x="0.0937%" y="245" width="0.0453%" height="15" fill="rgb(218,30,26)" fg:x="1974" fg:w="955"/><text x="0.3437%" y="255.50"></text></g><g><title>dragon.exe`core::str::iter::impl$61::next(core::str::iter::Split (997 samples, 0.05%)</title><rect x="0.0927%" y="325" width="0.0473%" height="15" fill="rgb(220,122,19)" fg:x="1954" fg:w="997"/><text x="0.3427%" y="335.50"></text></g><g><title>dragon.exe`core::str::iter::SplitInternal&lt;char&gt;::next (997 samples, 0.05%)</title><rect x="0.0927%" y="309" width="0.0473%" height="15" fill="rgb(250,228,42)" fg:x="1954" fg:w="997"/><text x="0.3427%" y="319.50"></text></g><g><title>dragon.exe`core::str::pattern::impl$1::next_match (987 samples, 0.05%)</title><rect x="0.0932%" y="293" width="0.0468%" height="15" fill="rgb(240,193,28)" fg:x="1964" fg:w="987"/><text x="0.3432%" y="303.50"></text></g><g><title>dragon.exe`core::iter::traits::iterator::Iterator::collect(core::iter::adapters::map::Map&lt;core::str::iter::Split (1,625 samples, 0.08%)</title><rect x="0.0643%" y="405" width="0.0771%" height="15" fill="rgb(216,20,37)" fg:x="1354" fg:w="1625"/><text x="0.3143%" y="415.50"></text></g><g><title>dragon.exe`alloc::vec::impl$16::from_iter(core::iter::adapters::map::Map&lt;core::str::iter::Split (1,625 samples, 0.08%)</title><rect x="0.0643%" y="389" width="0.0771%" height="15" fill="rgb(206,188,39)" fg:x="1354" fg:w="1625"/><text x="0.3143%" y="399.50"></text></g><g><title>dragon.exe`alloc::vec::spec_from_iter::impl$0::from_iter(core::iter::adapters::map::Map&lt;core::str::iter::Split (1,625 samples, 0.08%)</title><rect x="0.0643%" y="373" width="0.0771%" height="15" fill="rgb(217,207,13)" fg:x="1354" fg:w="1625"/><text x="0.3143%" y="383.50"></text></g><g><title>dragon.exe`alloc::vec::spec_from_iter_nested::impl$0::from_iter&lt;enum2$&lt;core::option::Option&lt;usize&gt; &gt;,core::iter::adapters::map::Map&lt;core::str::iter::Split&lt;char&gt;,renderbender::shapes::mesh::impl$0::load_obj_from_path::closure_env$3&gt; &gt;(core::iter::adapters::map::Map&lt;core::str::iter::Split (1,625 samples, 0.08%)</title><rect x="0.0643%" y="357" width="0.0771%" height="15" fill="rgb(231,73,38)" fg:x="1354" fg:w="1625"/><text x="0.3143%" y="367.50"></text></g><g><title>dragon.exe`core::iter::adapters::map::impl$2::next&lt;enum2$&lt;core::option::Option&lt;usize&gt; &gt;,core::str::iter::Split&lt;char&gt;,renderbender::shapes::mesh::impl$0::load_obj_from_path::closure_env$3&gt;(core::iter::adapters::map::Map&lt;core::str::iter::Split (1,034 samples, 0.05%)</title><rect x="0.0923%" y="341" width="0.0491%" height="15" fill="rgb(225,20,46)" fg:x="1945" fg:w="1034"/><text x="0.3423%" y="351.50"></text></g><g><title>dragon.exe`core::iter::traits::iterator::Iterator::collect (358 samples, 0.02%)</title><rect x="0.1414%" y="405" width="0.0170%" height="15" fill="rgb(210,31,41)" fg:x="2979" fg:w="358"/><text x="0.3914%" y="415.50"></text></g><g><title>dragon.exe`alloc::vec::impl$16::from_iter (358 samples, 0.02%)</title><rect x="0.1414%" y="389" width="0.0170%" height="15" fill="rgb(221,200,47)" fg:x="2979" fg:w="358"/><text x="0.3914%" y="399.50"></text></g><g><title>dragon.exe`alloc::vec::spec_from_iter::impl$0::from_iter (358 samples, 0.02%)</title><rect x="0.1414%" y="373" width="0.0170%" height="15" fill="rgb(226,26,5)" fg:x="2979" fg:w="358"/><text x="0.3914%" y="383.50"></text></g><g><title>dragon.exe`alloc::vec::spec_from_iter_nested::impl$0::from_iter&lt;ref$&lt;str$&gt;,core::str::iter::SplitWhitespace&gt; (357 samples, 0.02%)</title><rect x="0.1414%" y="357" width="0.0169%" height="15" fill="rgb(249,33,26)" fg:x="2980" fg:w="357"/><text x="0.3914%" y="367.50"></text></g><g><title>`0x7FF9674F7413 (510 samples, 0.02%)</title><rect x="0.1670%" y="309" width="0.0242%" height="15" fill="rgb(235,183,28)" fg:x="3519" fg:w="510"/><text x="0.4170%" y="319.50"></text></g><g><title>dragon.exe`core::str::iter::impl$37::next (608 samples, 0.03%)</title><rect x="0.1652%" y="405" width="0.0289%" height="15" fill="rgb(221,5,38)" fg:x="3480" fg:w="608"/><text x="0.4152%" y="415.50"></text></g><g><title>dragon.exe`core::iter::adapters::filter::impl$3::next(core::iter::adapters::filter::Filter&lt;core::str::iter::Split (608 samples, 0.03%)</title><rect x="0.1652%" y="389" width="0.0289%" height="15" fill="rgb(247,18,42)" fg:x="3480" fg:w="608"/><text x="0.4152%" y="399.50"></text></g><g><title>dragon.exe`core::iter::traits::iterator::Iterator::find(core::str::iter::Split (608 samples, 0.03%)</title><rect x="0.1652%" y="373" width="0.0289%" height="15" fill="rgb(241,131,45)" fg:x="3480" fg:w="608"/><text x="0.4152%" y="383.50"></text></g><g><title>dragon.exe`core::iter::traits::iterator::Iterator::try_fold(core::str::iter::Split&lt;core::str::IsWhitespace&gt;*, tuple$&lt;&gt;, core::iter::traits::iterator::Iterator::find::check::closure_env$0&lt;ref$&lt;str$&gt;,ref_mut$ (608 samples, 0.03%)</title><rect x="0.1652%" y="357" width="0.0289%" height="15" fill="rgb(249,31,29)" fg:x="3480" fg:w="608"/><text x="0.4152%" y="367.50"></text></g><g><title>dragon.exe`core::str::iter::impl$61::next(core::str::iter::Split (607 samples, 0.03%)</title><rect x="0.1652%" y="341" width="0.0288%" height="15" fill="rgb(225,111,53)" fg:x="3481" fg:w="607"/><text x="0.4152%" y="351.50"></text></g><g><title>dragon.exe`core::str::iter::SplitInternal&lt;core::str::IsWhitespace&gt;::next (607 samples, 0.03%)</title><rect x="0.1652%" y="325" width="0.0288%" height="15" fill="rgb(238,160,17)" fg:x="3481" fg:w="607"/><text x="0.4152%" y="335.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (215 samples, 0.01%)</title><rect x="0.1967%" y="133" width="0.0102%" height="15" fill="rgb(214,148,48)" fg:x="4145" fg:w="215"/><text x="0.4467%" y="143.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (215 samples, 0.01%)</title><rect x="0.1967%" y="117" width="0.0102%" height="15" fill="rgb(232,36,49)" fg:x="4145" fg:w="215"/><text x="0.4467%" y="127.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (215 samples, 0.01%)</title><rect x="0.1967%" y="101" width="0.0102%" height="15" fill="rgb(209,103,24)" fg:x="4145" fg:w="215"/><text x="0.4467%" y="111.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (215 samples, 0.01%)</title><rect x="0.1967%" y="85" width="0.0102%" height="15" fill="rgb(229,88,8)" fg:x="4145" fg:w="215"/><text x="0.4467%" y="95.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (215 samples, 0.01%)</title><rect x="0.1967%" y="69" width="0.0102%" height="15" fill="rgb(213,181,19)" fg:x="4145" fg:w="215"/><text x="0.4467%" y="79.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (215 samples, 0.01%)</title><rect x="0.1967%" y="53" width="0.0102%" height="15" fill="rgb(254,191,54)" fg:x="4145" fg:w="215"/><text x="0.4467%" y="63.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (215 samples, 0.01%)</title><rect x="0.1967%" y="37" width="0.0102%" height="15" fill="rgb(241,83,37)" fg:x="4145" fg:w="215"/><text x="0.4467%" y="47.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (220 samples, 0.01%)</title><rect x="0.2076%" y="133" width="0.0104%" height="15" fill="rgb(233,36,39)" fg:x="4374" fg:w="220"/><text x="0.4576%" y="143.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (462 samples, 0.02%)</title><rect x="0.1967%" y="245" width="0.0219%" height="15" fill="rgb(226,3,54)" fg:x="4145" fg:w="462"/><text x="0.4467%" y="255.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (462 samples, 0.02%)</title><rect x="0.1967%" y="229" width="0.0219%" height="15" fill="rgb(245,192,40)" fg:x="4145" fg:w="462"/><text x="0.4467%" y="239.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (462 samples, 0.02%)</title><rect x="0.1967%" y="213" width="0.0219%" height="15" fill="rgb(238,167,29)" fg:x="4145" fg:w="462"/><text x="0.4467%" y="223.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (462 samples, 0.02%)</title><rect x="0.1967%" y="197" width="0.0219%" height="15" fill="rgb(232,182,51)" fg:x="4145" fg:w="462"/><text x="0.4467%" y="207.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (462 samples, 0.02%)</title><rect x="0.1967%" y="181" width="0.0219%" height="15" fill="rgb(231,60,39)" fg:x="4145" fg:w="462"/><text x="0.4467%" y="191.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (462 samples, 0.02%)</title><rect x="0.1967%" y="165" width="0.0219%" height="15" fill="rgb(208,69,12)" fg:x="4145" fg:w="462"/><text x="0.4467%" y="175.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (462 samples, 0.02%)</title><rect x="0.1967%" y="149" width="0.0219%" height="15" fill="rgb(235,93,37)" fg:x="4145" fg:w="462"/><text x="0.4467%" y="159.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (231 samples, 0.01%)</title><rect x="0.2204%" y="229" width="0.0110%" height="15" fill="rgb(213,116,39)" fg:x="4643" fg:w="231"/><text x="0.4704%" y="239.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (231 samples, 0.01%)</title><rect x="0.2204%" y="213" width="0.0110%" height="15" fill="rgb(222,207,29)" fg:x="4643" fg:w="231"/><text x="0.4704%" y="223.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (231 samples, 0.01%)</title><rect x="0.2204%" y="197" width="0.0110%" height="15" fill="rgb(206,96,30)" fg:x="4643" fg:w="231"/><text x="0.4704%" y="207.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (231 samples, 0.01%)</title><rect x="0.2204%" y="181" width="0.0110%" height="15" fill="rgb(218,138,4)" fg:x="4643" fg:w="231"/><text x="0.4704%" y="191.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (231 samples, 0.01%)</title><rect x="0.2204%" y="165" width="0.0110%" height="15" fill="rgb(250,191,14)" fg:x="4643" fg:w="231"/><text x="0.4704%" y="175.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (231 samples, 0.01%)</title><rect x="0.2204%" y="149" width="0.0110%" height="15" fill="rgb(239,60,40)" fg:x="4643" fg:w="231"/><text x="0.4704%" y="159.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (231 samples, 0.01%)</title><rect x="0.2204%" y="133" width="0.0110%" height="15" fill="rgb(206,27,48)" fg:x="4643" fg:w="231"/><text x="0.4704%" y="143.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (221 samples, 0.01%)</title><rect x="0.2323%" y="229" width="0.0105%" height="15" fill="rgb(225,35,8)" fg:x="4895" fg:w="221"/><text x="0.4823%" y="239.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (489 samples, 0.02%)</title><rect x="0.2204%" y="245" width="0.0232%" height="15" fill="rgb(250,213,24)" fg:x="4643" fg:w="489"/><text x="0.4704%" y="255.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (1,014 samples, 0.05%)</title><rect x="0.1967%" y="357" width="0.0481%" height="15" fill="rgb(247,123,22)" fg:x="4145" fg:w="1014"/><text x="0.4467%" y="367.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (1,014 samples, 0.05%)</title><rect x="0.1967%" y="341" width="0.0481%" height="15" fill="rgb(231,138,38)" fg:x="4145" fg:w="1014"/><text x="0.4467%" y="351.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (1,014 samples, 0.05%)</title><rect x="0.1967%" y="325" width="0.0481%" height="15" fill="rgb(231,145,46)" fg:x="4145" fg:w="1014"/><text x="0.4467%" y="335.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (1,014 samples, 0.05%)</title><rect x="0.1967%" y="309" width="0.0481%" height="15" fill="rgb(251,118,11)" fg:x="4145" fg:w="1014"/><text x="0.4467%" y="319.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (1,014 samples, 0.05%)</title><rect x="0.1967%" y="293" width="0.0481%" height="15" fill="rgb(217,147,25)" fg:x="4145" fg:w="1014"/><text x="0.4467%" y="303.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (1,014 samples, 0.05%)</title><rect x="0.1967%" y="277" width="0.0481%" height="15" fill="rgb(247,81,37)" fg:x="4145" fg:w="1014"/><text x="0.4467%" y="287.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (1,014 samples, 0.05%)</title><rect x="0.1967%" y="261" width="0.0481%" height="15" fill="rgb(209,12,38)" fg:x="4145" fg:w="1014"/><text x="0.4467%" y="271.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (230 samples, 0.01%)</title><rect x="0.2476%" y="229" width="0.0109%" height="15" fill="rgb(227,1,9)" fg:x="5216" fg:w="230"/><text x="0.4976%" y="239.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (230 samples, 0.01%)</title><rect x="0.2476%" y="213" width="0.0109%" height="15" fill="rgb(248,47,43)" fg:x="5216" fg:w="230"/><text x="0.4976%" y="223.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (230 samples, 0.01%)</title><rect x="0.2476%" y="197" width="0.0109%" height="15" fill="rgb(221,10,30)" fg:x="5216" fg:w="230"/><text x="0.4976%" y="207.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (230 samples, 0.01%)</title><rect x="0.2476%" y="181" width="0.0109%" height="15" fill="rgb(210,229,1)" fg:x="5216" fg:w="230"/><text x="0.4976%" y="191.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (230 samples, 0.01%)</title><rect x="0.2476%" y="165" width="0.0109%" height="15" fill="rgb(222,148,37)" fg:x="5216" fg:w="230"/><text x="0.4976%" y="175.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (230 samples, 0.01%)</title><rect x="0.2476%" y="149" width="0.0109%" height="15" fill="rgb(234,67,33)" fg:x="5216" fg:w="230"/><text x="0.4976%" y="159.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (230 samples, 0.01%)</title><rect x="0.2476%" y="133" width="0.0109%" height="15" fill="rgb(247,98,35)" fg:x="5216" fg:w="230"/><text x="0.4976%" y="143.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (225 samples, 0.01%)</title><rect x="0.2596%" y="229" width="0.0107%" height="15" fill="rgb(247,138,52)" fg:x="5469" fg:w="225"/><text x="0.5096%" y="239.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (494 samples, 0.02%)</title><rect x="0.2476%" y="341" width="0.0234%" height="15" fill="rgb(213,79,30)" fg:x="5216" fg:w="494"/><text x="0.4976%" y="351.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (494 samples, 0.02%)</title><rect x="0.2476%" y="325" width="0.0234%" height="15" fill="rgb(246,177,23)" fg:x="5216" fg:w="494"/><text x="0.4976%" y="335.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (494 samples, 0.02%)</title><rect x="0.2476%" y="309" width="0.0234%" height="15" fill="rgb(230,62,27)" fg:x="5216" fg:w="494"/><text x="0.4976%" y="319.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (494 samples, 0.02%)</title><rect x="0.2476%" y="293" width="0.0234%" height="15" fill="rgb(216,154,8)" fg:x="5216" fg:w="494"/><text x="0.4976%" y="303.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (494 samples, 0.02%)</title><rect x="0.2476%" y="277" width="0.0234%" height="15" fill="rgb(244,35,45)" fg:x="5216" fg:w="494"/><text x="0.4976%" y="287.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (494 samples, 0.02%)</title><rect x="0.2476%" y="261" width="0.0234%" height="15" fill="rgb(251,115,12)" fg:x="5216" fg:w="494"/><text x="0.4976%" y="271.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (494 samples, 0.02%)</title><rect x="0.2476%" y="245" width="0.0234%" height="15" fill="rgb(240,54,50)" fg:x="5216" fg:w="494"/><text x="0.4976%" y="255.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (235 samples, 0.01%)</title><rect x="0.2739%" y="325" width="0.0112%" height="15" fill="rgb(233,84,52)" fg:x="5772" fg:w="235"/><text x="0.5239%" y="335.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (235 samples, 0.01%)</title><rect x="0.2739%" y="309" width="0.0112%" height="15" fill="rgb(207,117,47)" fg:x="5772" fg:w="235"/><text x="0.5239%" y="319.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (235 samples, 0.01%)</title><rect x="0.2739%" y="293" width="0.0112%" height="15" fill="rgb(249,43,39)" fg:x="5772" fg:w="235"/><text x="0.5239%" y="303.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (235 samples, 0.01%)</title><rect x="0.2739%" y="277" width="0.0112%" height="15" fill="rgb(209,38,44)" fg:x="5772" fg:w="235"/><text x="0.5239%" y="287.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (235 samples, 0.01%)</title><rect x="0.2739%" y="261" width="0.0112%" height="15" fill="rgb(236,212,23)" fg:x="5772" fg:w="235"/><text x="0.5239%" y="271.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (235 samples, 0.01%)</title><rect x="0.2739%" y="245" width="0.0112%" height="15" fill="rgb(242,79,21)" fg:x="5772" fg:w="235"/><text x="0.5239%" y="255.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (235 samples, 0.01%)</title><rect x="0.2739%" y="229" width="0.0112%" height="15" fill="rgb(211,96,35)" fg:x="5772" fg:w="235"/><text x="0.5239%" y="239.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (233 samples, 0.01%)</title><rect x="0.2862%" y="325" width="0.0111%" height="15" fill="rgb(253,215,40)" fg:x="6031" fg:w="233"/><text x="0.5362%" y="335.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (510 samples, 0.02%)</title><rect x="0.2739%" y="341" width="0.0242%" height="15" fill="rgb(211,81,21)" fg:x="5772" fg:w="510"/><text x="0.5239%" y="351.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (1,101 samples, 0.05%)</title><rect x="0.2476%" y="357" width="0.0523%" height="15" fill="rgb(208,190,38)" fg:x="5216" fg:w="1101"/><text x="0.4976%" y="367.50"></text></g><g><title>dragon.exe`renderbender::shapes::mesh::Mesh::rebuild_bvh (2,218 samples, 0.11%)</title><rect x="0.1967%" y="405" width="0.1053%" height="15" fill="rgb(235,213,38)" fg:x="4145" fg:w="2218"/><text x="0.4467%" y="415.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (2,218 samples, 0.11%)</title><rect x="0.1967%" y="389" width="0.1053%" height="15" fill="rgb(237,122,38)" fg:x="4145" fg:w="2218"/><text x="0.4467%" y="399.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (2,218 samples, 0.11%)</title><rect x="0.1967%" y="373" width="0.1053%" height="15" fill="rgb(244,218,35)" fg:x="4145" fg:w="2218"/><text x="0.4467%" y="383.50"></text></g><g><title>dragon.exe`enum2$&lt;std::collections::hash::map::Entry&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32,alloc::alloc::Global&gt; &gt;::or_try_insert_with(enum2$&lt;std::collections::hash::map::Entry&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32,alloc::alloc::Global&gt; &gt;, std::collections::hash::map::impl$72::or_insert_with::closure_env$0&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (275 samples, 0.01%)</title><rect x="0.3020%" y="389" width="0.0131%" height="15" fill="rgb(240,68,47)" fg:x="6363" fg:w="275"/><text x="0.5520%" y="399.50"></text></g><g><title>dragon.exe`core::ptr::copy_nonoverlapping (493 samples, 0.02%)</title><rect x="0.3158%" y="293" width="0.0234%" height="15" fill="rgb(210,16,53)" fg:x="6654" fg:w="493"/><text x="0.5658%" y="303.50"></text></g><g><title>dragon.exe`core::hash::impls::impl$5::hash(tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (370 samples, 0.02%)</title><rect x="0.3480%" y="229" width="0.0176%" height="15" fill="rgb(235,124,12)" fg:x="7332" fg:w="370"/><text x="0.5980%" y="239.50"></text></g><g><title>dragon.exe`core::hash::impls::impl$24::hash(tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (370 samples, 0.02%)</title><rect x="0.3480%" y="213" width="0.0176%" height="15" fill="rgb(224,169,11)" fg:x="7332" fg:w="370"/><text x="0.5980%" y="223.50"></text></g><g><title>dragon.exe`hashbrown::map::make_hasher::closure$0(hashbrown::map::make_hasher::closure_env$0&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32,std::hash::random::RandomState&gt;*, tuple$&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (504 samples, 0.02%)</title><rect x="0.3462%" y="277" width="0.0239%" height="15" fill="rgb(250,166,2)" fg:x="7295" fg:w="504"/><text x="0.5962%" y="287.50"></text></g><g><title>dragon.exe`hashbrown::map::make_hash(std::hash::random::RandomState*, tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (504 samples, 0.02%)</title><rect x="0.3462%" y="261" width="0.0239%" height="15" fill="rgb(242,216,29)" fg:x="7295" fg:w="504"/><text x="0.5962%" y="271.50"></text></g><g><title>dragon.exe`core::hash::BuildHasher::hash_one&lt;std::hash::random::RandomState,ref$&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt; &gt; &gt;(std::hash::random::RandomState*, tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (469 samples, 0.02%)</title><rect x="0.3479%" y="245" width="0.0223%" height="15" fill="rgb(230,116,27)" fg:x="7330" fg:w="469"/><text x="0.5979%" y="255.50"></text></g><g><title>dragon.exe`hashbrown::map::HashMap&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32,std::hash::random::RandomState,alloc::alloc::Global&gt;::reserve (1,152 samples, 0.05%)</title><rect x="0.3156%" y="373" width="0.0547%" height="15" fill="rgb(228,99,48)" fg:x="6649" fg:w="1152"/><text x="0.5656%" y="383.50"></text></g><g><title>dragon.exe`hashbrown::raw::RawTable&lt;tuple$&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32&gt;,alloc::alloc::Global&gt;::reserve(unsigned long long, hashbrown::map::make_hasher::closure_env$0&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (1,152 samples, 0.05%)</title><rect x="0.3156%" y="357" width="0.0547%" height="15" fill="rgb(253,11,6)" fg:x="6649" fg:w="1152"/><text x="0.5656%" y="367.50"></text></g><g><title>dragon.exe`hashbrown::raw::RawTable&lt;tuple$&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32&gt;,alloc::alloc::Global&gt;::reserve_rehash&lt;tuple$&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32&gt;,alloc::alloc::Global,hashbrown::map::make_hasher::closure_env$0&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32,std::hash::random::RandomState&gt; &gt;(unsigned long long, hashbrown::map::make_hasher::closure_env$0&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (1,147 samples, 0.05%)</title><rect x="0.3158%" y="341" width="0.0544%" height="15" fill="rgb(247,143,39)" fg:x="6654" fg:w="1147"/><text x="0.5658%" y="351.50"></text></g><g><title>dragon.exe`hashbrown::raw::RawTableInner::reserve_rehash_inner(alloc::alloc::Global*, unsigned long long, ref$&lt;dyn$&lt;core::ops::function::Fn&lt;tuple$&lt;ref_mut$&lt;hashbrown::raw::RawTableInner&gt;,usize&gt;,assoc$&lt;Output,u64&gt; &gt; &gt; &gt;, hashbrown::raw::Fallibility, hashbrown::raw::TableLayout, enum2$&lt;core::option::Option&lt;void (*)(ptr_mut$ (1,147 samples, 0.05%)</title><rect x="0.3158%" y="325" width="0.0544%" height="15" fill="rgb(236,97,10)" fg:x="6654" fg:w="1147"/><text x="0.5658%" y="335.50"></text></g><g><title>dragon.exe`hashbrown::raw::RawTableInner::resize_inner(alloc::alloc::Global*, unsigned long long, ref$&lt;dyn$&lt;core::ops::function::Fn&lt;tuple$&lt;ref_mut$&lt;hashbrown::raw::RawTableInner&gt;,usize&gt;,assoc$ (1,147 samples, 0.05%)</title><rect x="0.3158%" y="309" width="0.0544%" height="15" fill="rgb(233,208,19)" fg:x="6654" fg:w="1147"/><text x="0.5658%" y="319.50"></text></g><g><title>dragon.exe`hashbrown::raw::impl$8::reserve_rehash::closure$0(hashbrown::raw::impl$8::reserve_rehash::closure_env$0&lt;tuple$&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32&gt;,alloc::alloc::Global,hashbrown::map::make_hasher::closure_env$0&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (506 samples, 0.02%)</title><rect x="0.3462%" y="293" width="0.0240%" height="15" fill="rgb(216,164,2)" fg:x="7295" fg:w="506"/><text x="0.5962%" y="303.50"></text></g><g><title>dragon.exe`hashbrown::map::HashMap&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32,std::hash::random::RandomState,alloc::alloc::Global&gt;::rustc_entry&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32,std::hash::random::RandomState,alloc::alloc::Global&gt;(tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (1,616 samples, 0.08%)</title><rect x="0.3150%" y="389" width="0.0767%" height="15" fill="rgb(220,129,5)" fg:x="6638" fg:w="1616"/><text x="0.5650%" y="399.50"></text></g><g><title>dragon.exe`hashbrown::raw::RawTable&lt;tuple$&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32&gt;,alloc::alloc::Global&gt;::find(unsigned long long, hashbrown::rustc_entry::impl$0::rustc_entry::closure_env$0&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (451 samples, 0.02%)</title><rect x="0.3703%" y="373" width="0.0214%" height="15" fill="rgb(242,17,10)" fg:x="7803" fg:w="451"/><text x="0.6203%" y="383.50"></text></g><g><title>dragon.exe`hashbrown::raw::RawTableInner::find_inner(unsigned long long, ref_mut$&lt;dyn$&lt;core::ops::function::FnMut&lt;tuple$&lt;usize&gt;,assoc$ (451 samples, 0.02%)</title><rect x="0.3703%" y="357" width="0.0214%" height="15" fill="rgb(242,107,0)" fg:x="7803" fg:w="451"/><text x="0.6203%" y="367.50"></text></g><g><title>dragon.exe`renderbender::shapes::mesh::Mesh::load_obj_from_path(ref$ (8,127 samples, 0.39%)</title><rect x="0.0098%" y="421" width="0.3857%" height="15" fill="rgb(251,28,31)" fg:x="207" fg:w="8127"/><text x="0.2598%" y="431.50"></text></g><g><title>dragon.exe`std::collections::hash::map::HashMap&lt;tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option&lt;usize&gt; &gt; &gt;,u32,std::hash::random::RandomState,alloc::alloc::Global&gt;::entry(tuple$&lt;usize,enum2$&lt;core::option::Option&lt;usize&gt; &gt;,enum2$&lt;core::option::Option (1,971 samples, 0.09%)</title><rect x="0.3020%" y="405" width="0.0935%" height="15" fill="rgb(233,223,10)" fg:x="6363" fg:w="1971"/><text x="0.5520%" y="415.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (235 samples, 0.01%)</title><rect x="0.4053%" y="149" width="0.0112%" height="15" fill="rgb(215,21,27)" fg:x="8539" fg:w="235"/><text x="0.6553%" y="159.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (235 samples, 0.01%)</title><rect x="0.4053%" y="133" width="0.0112%" height="15" fill="rgb(232,23,21)" fg:x="8539" fg:w="235"/><text x="0.6553%" y="143.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (235 samples, 0.01%)</title><rect x="0.4053%" y="117" width="0.0112%" height="15" fill="rgb(244,5,23)" fg:x="8539" fg:w="235"/><text x="0.6553%" y="127.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (235 samples, 0.01%)</title><rect x="0.4053%" y="101" width="0.0112%" height="15" fill="rgb(226,81,46)" fg:x="8539" fg:w="235"/><text x="0.6553%" y="111.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (235 samples, 0.01%)</title><rect x="0.4053%" y="85" width="0.0112%" height="15" fill="rgb(247,70,30)" fg:x="8539" fg:w="235"/><text x="0.6553%" y="95.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (235 samples, 0.01%)</title><rect x="0.4053%" y="69" width="0.0112%" height="15" fill="rgb(212,68,19)" fg:x="8539" fg:w="235"/><text x="0.6553%" y="79.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (235 samples, 0.01%)</title><rect x="0.4053%" y="53" width="0.0112%" height="15" fill="rgb(240,187,13)" fg:x="8539" fg:w="235"/><text x="0.6553%" y="63.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (237 samples, 0.01%)</title><rect x="0.4185%" y="149" width="0.0112%" height="15" fill="rgb(223,113,26)" fg:x="8818" fg:w="237"/><text x="0.6685%" y="159.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (541 samples, 0.03%)</title><rect x="0.4053%" y="261" width="0.0257%" height="15" fill="rgb(206,192,2)" fg:x="8539" fg:w="541"/><text x="0.6553%" y="271.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (541 samples, 0.03%)</title><rect x="0.4053%" y="245" width="0.0257%" height="15" fill="rgb(241,108,4)" fg:x="8539" fg:w="541"/><text x="0.6553%" y="255.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (541 samples, 0.03%)</title><rect x="0.4053%" y="229" width="0.0257%" height="15" fill="rgb(247,173,49)" fg:x="8539" fg:w="541"/><text x="0.6553%" y="239.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (541 samples, 0.03%)</title><rect x="0.4053%" y="213" width="0.0257%" height="15" fill="rgb(224,114,35)" fg:x="8539" fg:w="541"/><text x="0.6553%" y="223.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (541 samples, 0.03%)</title><rect x="0.4053%" y="197" width="0.0257%" height="15" fill="rgb(245,159,27)" fg:x="8539" fg:w="541"/><text x="0.6553%" y="207.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (541 samples, 0.03%)</title><rect x="0.4053%" y="181" width="0.0257%" height="15" fill="rgb(245,172,44)" fg:x="8539" fg:w="541"/><text x="0.6553%" y="191.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (541 samples, 0.03%)</title><rect x="0.4053%" y="165" width="0.0257%" height="15" fill="rgb(236,23,11)" fg:x="8539" fg:w="541"/><text x="0.6553%" y="175.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (225 samples, 0.01%)</title><rect x="0.4344%" y="245" width="0.0107%" height="15" fill="rgb(205,117,38)" fg:x="9153" fg:w="225"/><text x="0.6844%" y="255.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (225 samples, 0.01%)</title><rect x="0.4344%" y="229" width="0.0107%" height="15" fill="rgb(237,72,25)" fg:x="9153" fg:w="225"/><text x="0.6844%" y="239.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (225 samples, 0.01%)</title><rect x="0.4344%" y="213" width="0.0107%" height="15" fill="rgb(244,70,9)" fg:x="9153" fg:w="225"/><text x="0.6844%" y="223.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (225 samples, 0.01%)</title><rect x="0.4344%" y="197" width="0.0107%" height="15" fill="rgb(217,125,39)" fg:x="9153" fg:w="225"/><text x="0.6844%" y="207.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (225 samples, 0.01%)</title><rect x="0.4344%" y="181" width="0.0107%" height="15" fill="rgb(235,36,10)" fg:x="9153" fg:w="225"/><text x="0.6844%" y="191.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (225 samples, 0.01%)</title><rect x="0.4344%" y="165" width="0.0107%" height="15" fill="rgb(251,123,47)" fg:x="9153" fg:w="225"/><text x="0.6844%" y="175.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (225 samples, 0.01%)</title><rect x="0.4344%" y="149" width="0.0107%" height="15" fill="rgb(221,13,13)" fg:x="9153" fg:w="225"/><text x="0.6844%" y="159.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (224 samples, 0.01%)</title><rect x="0.4464%" y="245" width="0.0106%" height="15" fill="rgb(238,131,9)" fg:x="9406" fg:w="224"/><text x="0.6964%" y="255.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (499 samples, 0.02%)</title><rect x="0.4344%" y="261" width="0.0237%" height="15" fill="rgb(211,50,8)" fg:x="9153" fg:w="499"/><text x="0.6844%" y="271.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (1,160 samples, 0.06%)</title><rect x="0.4053%" y="373" width="0.0551%" height="15" fill="rgb(245,182,24)" fg:x="8539" fg:w="1160"/><text x="0.6553%" y="383.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (1,160 samples, 0.06%)</title><rect x="0.4053%" y="357" width="0.0551%" height="15" fill="rgb(242,14,37)" fg:x="8539" fg:w="1160"/><text x="0.6553%" y="367.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (1,160 samples, 0.06%)</title><rect x="0.4053%" y="341" width="0.0551%" height="15" fill="rgb(246,228,12)" fg:x="8539" fg:w="1160"/><text x="0.6553%" y="351.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (1,160 samples, 0.06%)</title><rect x="0.4053%" y="325" width="0.0551%" height="15" fill="rgb(213,55,15)" fg:x="8539" fg:w="1160"/><text x="0.6553%" y="335.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (1,160 samples, 0.06%)</title><rect x="0.4053%" y="309" width="0.0551%" height="15" fill="rgb(209,9,3)" fg:x="8539" fg:w="1160"/><text x="0.6553%" y="319.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (1,160 samples, 0.06%)</title><rect x="0.4053%" y="293" width="0.0551%" height="15" fill="rgb(230,59,30)" fg:x="8539" fg:w="1160"/><text x="0.6553%" y="303.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (1,160 samples, 0.06%)</title><rect x="0.4053%" y="277" width="0.0551%" height="15" fill="rgb(209,121,21)" fg:x="8539" fg:w="1160"/><text x="0.6553%" y="287.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (230 samples, 0.01%)</title><rect x="0.4688%" y="245" width="0.0109%" height="15" fill="rgb(220,109,13)" fg:x="9878" fg:w="230"/><text x="0.7188%" y="255.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (230 samples, 0.01%)</title><rect x="0.4688%" y="229" width="0.0109%" height="15" fill="rgb(232,18,1)" fg:x="9878" fg:w="230"/><text x="0.7188%" y="239.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (230 samples, 0.01%)</title><rect x="0.4688%" y="213" width="0.0109%" height="15" fill="rgb(215,41,42)" fg:x="9878" fg:w="230"/><text x="0.7188%" y="223.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (230 samples, 0.01%)</title><rect x="0.4688%" y="197" width="0.0109%" height="15" fill="rgb(224,123,36)" fg:x="9878" fg:w="230"/><text x="0.7188%" y="207.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (230 samples, 0.01%)</title><rect x="0.4688%" y="181" width="0.0109%" height="15" fill="rgb(240,125,3)" fg:x="9878" fg:w="230"/><text x="0.7188%" y="191.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (230 samples, 0.01%)</title><rect x="0.4688%" y="165" width="0.0109%" height="15" fill="rgb(205,98,50)" fg:x="9878" fg:w="230"/><text x="0.7188%" y="175.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (230 samples, 0.01%)</title><rect x="0.4688%" y="149" width="0.0109%" height="15" fill="rgb(205,185,37)" fg:x="9878" fg:w="230"/><text x="0.7188%" y="159.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (236 samples, 0.01%)</title><rect x="0.4812%" y="245" width="0.0112%" height="15" fill="rgb(238,207,15)" fg:x="10139" fg:w="236"/><text x="0.7312%" y="255.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (519 samples, 0.02%)</title><rect x="0.4688%" y="357" width="0.0246%" height="15" fill="rgb(213,199,42)" fg:x="9878" fg:w="519"/><text x="0.7188%" y="367.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (519 samples, 0.02%)</title><rect x="0.4688%" y="341" width="0.0246%" height="15" fill="rgb(235,201,11)" fg:x="9878" fg:w="519"/><text x="0.7188%" y="351.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (519 samples, 0.02%)</title><rect x="0.4688%" y="325" width="0.0246%" height="15" fill="rgb(207,46,11)" fg:x="9878" fg:w="519"/><text x="0.7188%" y="335.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (519 samples, 0.02%)</title><rect x="0.4688%" y="309" width="0.0246%" height="15" fill="rgb(241,35,35)" fg:x="9878" fg:w="519"/><text x="0.7188%" y="319.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (519 samples, 0.02%)</title><rect x="0.4688%" y="293" width="0.0246%" height="15" fill="rgb(243,32,47)" fg:x="9878" fg:w="519"/><text x="0.7188%" y="303.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (519 samples, 0.02%)</title><rect x="0.4688%" y="277" width="0.0246%" height="15" fill="rgb(247,202,23)" fg:x="9878" fg:w="519"/><text x="0.7188%" y="287.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (519 samples, 0.02%)</title><rect x="0.4688%" y="261" width="0.0246%" height="15" fill="rgb(219,102,11)" fg:x="9878" fg:w="519"/><text x="0.7188%" y="271.50"></text></g><g><title>dragon.exe`alloc::boxed::impl$0::new(enum2$ (232 samples, 0.01%)</title><rect x="0.4984%" y="341" width="0.0110%" height="15" fill="rgb(243,110,44)" fg:x="10501" fg:w="232"/><text x="0.7484%" y="351.50"></text></g><g><title>dragon.exe`alloc::boxed::box_new_uninit (232 samples, 0.01%)</title><rect x="0.4984%" y="325" width="0.0110%" height="15" fill="rgb(222,74,54)" fg:x="10501" fg:w="232"/><text x="0.7484%" y="335.50"></text></g><g><title>dragon.exe`alloc::alloc::impl$1::allocate (232 samples, 0.01%)</title><rect x="0.4984%" y="309" width="0.0110%" height="15" fill="rgb(216,99,12)" fg:x="10501" fg:w="232"/><text x="0.7484%" y="319.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl (232 samples, 0.01%)</title><rect x="0.4984%" y="293" width="0.0110%" height="15" fill="rgb(226,22,26)" fg:x="10501" fg:w="232"/><text x="0.7484%" y="303.50"></text></g><g><title>dragon.exe`alloc::alloc::Global::alloc_impl_runtime (232 samples, 0.01%)</title><rect x="0.4984%" y="277" width="0.0110%" height="15" fill="rgb(217,163,10)" fg:x="10501" fg:w="232"/><text x="0.7484%" y="287.50"></text></g><g><title>dragon.exe`alloc::alloc::alloc (232 samples, 0.01%)</title><rect x="0.4984%" y="261" width="0.0110%" height="15" fill="rgb(213,25,53)" fg:x="10501" fg:w="232"/><text x="0.7484%" y="271.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (232 samples, 0.01%)</title><rect x="0.4984%" y="245" width="0.0110%" height="15" fill="rgb(252,105,26)" fg:x="10501" fg:w="232"/><text x="0.7484%" y="255.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (234 samples, 0.01%)</title><rect x="0.5113%" y="341" width="0.0111%" height="15" fill="rgb(220,39,43)" fg:x="10772" fg:w="234"/><text x="0.7613%" y="351.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (528 samples, 0.03%)</title><rect x="0.4984%" y="357" width="0.0251%" height="15" fill="rgb(229,68,48)" fg:x="10501" fg:w="528"/><text x="0.7484%" y="367.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (1,200 samples, 0.06%)</title><rect x="0.4688%" y="373" width="0.0570%" height="15" fill="rgb(252,8,32)" fg:x="9878" fg:w="1200"/><text x="0.7188%" y="383.50"></text></g><g><title>dragon.exe`renderbender::shapes::mesh::Mesh::transform (2,855 samples, 0.14%)</title><rect x="0.3955%" y="421" width="0.1355%" height="15" fill="rgb(223,20,43)" fg:x="8334" fg:w="2855"/><text x="0.6455%" y="431.50"></text></g><g><title>dragon.exe`renderbender::shapes::mesh::Mesh::rebuild_bvh (2,787 samples, 0.13%)</title><rect x="0.3988%" y="405" width="0.1323%" height="15" fill="rgb(229,81,49)" fg:x="8402" fg:w="2787"/><text x="0.6488%" y="415.50"></text></g><g><title>dragon.exe`enum2$&lt;renderbender::shapes::bvh::Node&gt;::build_from(ref$&lt;slice2$&lt;glam::f32::vec3::Vec3&gt; &gt;, ref_mut$&lt;slice2$&lt;array$ (2,650 samples, 0.13%)</title><rect x="0.4053%" y="389" width="0.1258%" height="15" fill="rgb(236,28,36)" fg:x="8539" fg:w="2650"/><text x="0.6553%" y="399.50"></text></g><g><title>dragon.exe`dragon::scan_benchmark::build_scene (10,984 samples, 0.52%)</title><rect x="0.0098%" y="437" width="0.5213%" height="15" fill="rgb(249,185,26)" fg:x="206" fg:w="10984"/><text x="0.2598%" y="447.50"></text></g><g><title>dragon.exe`core::iter::range::impl$6::next(core::ops::range::Range (112,384 samples, 5.33%)</title><rect x="0.5324%" y="309" width="5.3339%" height="15" fill="rgb(249,174,33)" fg:x="11217" fg:w="112384"/><text x="0.7824%" y="319.50">dragon...</text></g><g><title>dragon.exe`core::iter::range::impl$5::spec_next(core::ops::range::Range (112,384 samples, 5.33%)</title><rect x="0.5324%" y="293" width="5.3339%" height="15" fill="rgb(233,201,37)" fg:x="11217" fg:w="112384"/><text x="0.7824%" y="303.50">dragon...</text></g><g><title>dragon.exe`core::cmp::impls::impl$58::lt (112,384 samples, 5.33%)</title><rect x="0.5324%" y="277" width="5.3339%" height="15" fill="rgb(221,78,26)" fg:x="11217" fg:w="112384"/><text x="0.7824%" y="287.50">dragon...</text></g><g><title>dragon.exe`renderbender::shapes::mesh::impl$1::occluded::closure$0 (1,675 samples, 0.08%)</title><rect x="5.8663%" y="277" width="0.0795%" height="15" fill="rgb(250,127,30)" fg:x="123601" fg:w="1675"/><text x="6.1163%" y="287.50"></text></g><g><title>dragon.exe`core::f32::impl$0::abs (29,605 samples, 1.41%)</title><rect x="27.9382%" y="261" width="1.4051%" height="15" fill="rgb(230,49,44)" fg:x="588651" fg:w="29605"/><text x="28.1882%" y="271.50"></text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::cross (137,020 samples, 6.50%)</title><rect x="29.3433%" y="261" width="6.5032%" height="15" fill="rgb(229,67,23)" fg:x="618256" fg:w="137020"/><text x="29.5933%" y="271.50">dragon.ex..</text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::dot (126,181 samples, 5.99%)</title><rect x="35.8464%" y="261" width="5.9887%" height="15" fill="rgb(249,83,47)" fg:x="755276" fg:w="126181"/><text x="36.0964%" y="271.50">dragon.e..</text></g><g><title>dragon.exe`glam::f32::vec3::impl$50::sub (64,155 samples, 3.04%)</title><rect x="41.8351%" y="261" width="3.0449%" height="15" fill="rgb(215,43,3)" fg:x="881457" fg:w="64155"/><text x="42.0851%" y="271.50">dra..</text></g><g><title>dragon.exe`core::ops::arith::impl$77::sub (64,155 samples, 3.04%)</title><rect x="41.8351%" y="245" width="3.0449%" height="15" fill="rgb(238,154,13)" fg:x="881457" fg:w="64155"/><text x="42.0851%" y="255.50">dra..</text></g><g><title>dragon.exe`alloc::vec::impl$9::deref(alloc::vec::Vec (6,914 samples, 0.33%)</title><rect x="53.1061%" y="229" width="0.3281%" height="15" fill="rgb(219,56,2)" fg:x="1118933" fg:w="6914"/><text x="53.3561%" y="239.50"></text></g><g><title>dragon.exe`core::slice::index::impl$2::index(unsigned long long, ref$&lt;slice2$ (6,913 samples, 0.33%)</title><rect x="53.1061%" y="213" width="0.3281%" height="15" fill="rgb(233,0,4)" fg:x="1118934" fg:w="6913"/><text x="53.3561%" y="223.50"></text></g><g><title>dragon.exe`alloc::vec::impl$14::index(alloc::vec::Vec (39,871 samples, 1.89%)</title><rect x="53.1061%" y="245" width="1.8923%" height="15" fill="rgb(235,30,7)" fg:x="1118933" fg:w="39871"/><text x="53.3561%" y="255.50">d..</text></g><g><title>dragon.exe`core::slice::index::impl$0::index(ref$&lt;slice2$ (32,957 samples, 1.56%)</title><rect x="53.4342%" y="229" width="1.5642%" height="15" fill="rgb(250,79,13)" fg:x="1125847" fg:w="32957"/><text x="53.6842%" y="239.50"></text></g><g><title>dragon.exe`core::slice::index::impl$2::index(unsigned long long, ref$&lt;slice2$ (32,957 samples, 1.56%)</title><rect x="53.4342%" y="213" width="1.5642%" height="15" fill="rgb(211,146,34)" fg:x="1125847" fg:w="32957"/><text x="53.6842%" y="223.50"></text></g><g><title>dragon.exe`alloc::vec::Vec&lt;array$&lt;u32,3&gt;,alloc::alloc::Global&gt;::as_slice (10,033 samples, 0.48%)</title><rect x="54.9984%" y="213" width="0.4762%" height="15" fill="rgb(228,22,38)" fg:x="1158804" fg:w="10033"/><text x="55.2484%" y="223.50"></text></g><g><title>dragon.exe`alloc::vec::Vec&lt;array$&lt;u32,3&gt;,alloc::alloc::Global&gt;::as_ptr (8,976 samples, 0.43%)</title><rect x="55.0486%" y="197" width="0.4260%" height="15" fill="rgb(235,168,5)" fg:x="1159861" fg:w="8976"/><text x="55.2986%" y="207.50"></text></g><g><title>dragon.exe`alloc::raw_vec::RawVec&lt;array$&lt;u32,3&gt;,alloc::alloc::Global&gt;::ptr (8,976 samples, 0.43%)</title><rect x="55.0486%" y="181" width="0.4260%" height="15" fill="rgb(221,155,16)" fg:x="1159861" fg:w="8976"/><text x="55.2986%" y="191.50"></text></g><g><title>dragon.exe`alloc::raw_vec::RawVecInner&lt;alloc::alloc::Global&gt;::ptr (8,976 samples, 0.43%)</title><rect x="55.0486%" y="165" width="0.4260%" height="15" fill="rgb(215,215,53)" fg:x="1159861" fg:w="8976"/><text x="55.2986%" y="175.50"></text></g><g><title>dragon.exe`alloc::raw_vec::RawVecInner&lt;alloc::alloc::Global&gt;::non_null (8,976 samples, 0.43%)</title><rect x="55.0486%" y="149" width="0.4260%" height="15" fill="rgb(223,4,10)" fg:x="1159861" fg:w="8976"/><text x="55.2986%" y="159.50"></text></g><g><title>dragon.exe`alloc::vec::impl$14::index(alloc::vec::Vec&lt;array$ (10,916 samples, 0.52%)</title><rect x="54.9984%" y="245" width="0.5181%" height="15" fill="rgb(234,103,6)" fg:x="1158804" fg:w="10916"/><text x="55.2484%" y="255.50"></text></g><g><title>dragon.exe`alloc::vec::impl$9::deref(alloc::vec::Vec&lt;array$ (10,916 samples, 0.52%)</title><rect x="54.9984%" y="229" width="0.5181%" height="15" fill="rgb(227,97,0)" fg:x="1158804" fg:w="10916"/><text x="55.2484%" y="239.50"></text></g><g><title>dragon.exe`core::slice::index::impl$2::index(unsigned long long, ref$&lt;slice2$&lt;array$ (883 samples, 0.04%)</title><rect x="55.4746%" y="213" width="0.0419%" height="15" fill="rgb(234,150,53)" fg:x="1168837" fg:w="883"/><text x="55.7246%" y="223.50"></text></g><g><title>dragon.exe`core::ops::arith::impl$141::mul (35,581 samples, 1.69%)</title><rect x="57.7506%" y="197" width="1.6887%" height="15" fill="rgb(228,201,54)" fg:x="1216793" fg:w="35581"/><text x="58.0006%" y="207.50"></text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::normalize (164,947 samples, 7.83%)</title><rect x="57.7315%" y="229" width="7.8286%" height="15" fill="rgb(222,22,37)" fg:x="1216391" fg:w="164947"/><text x="57.9815%" y="239.50">dragon.exe`..</text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::length_recip (164,947 samples, 7.83%)</title><rect x="57.7315%" y="213" width="7.8286%" height="15" fill="rgb(237,53,32)" fg:x="1216391" fg:w="164947"/><text x="57.9815%" y="223.50">dragon.exe`..</text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::length (128,964 samples, 6.12%)</title><rect x="59.4393%" y="197" width="6.1208%" height="15" fill="rgb(233,25,53)" fg:x="1252374" fg:w="128964"/><text x="59.6893%" y="207.50">dragon.e..</text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::dot (128,964 samples, 6.12%)</title><rect x="59.4393%" y="181" width="6.1208%" height="15" fill="rgb(210,40,34)" fg:x="1252374" fg:w="128964"/><text x="59.6893%" y="191.50">dragon.e..</text></g><g><title>dragon.exe`std::f32::impl$0::sqrt (65,989 samples, 3.13%)</title><rect x="62.4282%" y="165" width="3.1319%" height="15" fill="rgb(241,220,44)" fg:x="1315349" fg:w="65989"/><text x="62.6782%" y="175.50">dra..</text></g><g><title>dragon.exe`core::f32::math::sqrt (65,989 samples, 3.13%)</title><rect x="62.4282%" y="149" width="3.1319%" height="15" fill="rgb(235,28,35)" fg:x="1315349" fg:w="65989"/><text x="62.6782%" y="159.50">dra..</text></g><g><title>dragon.exe`renderbender::render::shade (1,511,177 samples, 71.72%)</title><rect x="0.5313%" y="405" width="71.7225%" height="15" fill="rgb(210,56,17)" fg:x="11194" fg:w="1511177"/><text x="0.7813%" y="415.50">dragon.exe`renderbender::render::shade</text></g><g><title>dragon.exe`renderbender::scene::Scene::occluded (1,511,170 samples, 71.72%)</title><rect x="0.5316%" y="389" width="71.7222%" height="15" fill="rgb(224,130,29)" fg:x="11201" fg:w="1511170"/><text x="0.7816%" y="399.50">dragon.exe`renderbender::scene::Scene::occluded</text></g><g><title>dragon.exe`core::slice::iter::impl$171::any(core::slice::iter::Iter&lt;alloc::boxed::Box&lt;dyn$ (1,511,170 samples, 71.72%)</title><rect x="0.5316%" y="373" width="71.7222%" height="15" fill="rgb(235,212,8)" fg:x="11201" fg:w="1511170"/><text x="0.7816%" y="383.50">dragon.exe`core::slice::iter::impl$171::any(core::slice::iter::Iter&lt;alloc::boxed::Box&lt;dyn$</text></g><g><title>dragon.exe`renderbender::shapes::mesh::impl$1::occluded (1,511,156 samples, 71.72%)</title><rect x="0.5323%" y="357" width="71.7215%" height="15" fill="rgb(223,33,50)" fg:x="11215" fg:w="1511156"/><text x="0.7823%" y="367.50">dragon.exe`renderbender::shapes::mesh::impl$1::occluded</text></g><g><title>dragon.exe`alloc::vec::Vec&lt;array$&lt;u32,3&gt;,alloc::alloc::Global&gt;::len (1,511,154 samples, 71.72%)</title><rect x="0.5324%" y="341" width="71.7214%" height="15" fill="rgb(219,149,13)" fg:x="11217" fg:w="1511154"/><text x="0.7824%" y="351.50">dragon.exe`alloc::vec::Vec&lt;array$&lt;u32,3&gt;,alloc::alloc::Global&gt;::len</text></g><g><title>dragon.exe`core::iter::traits::iterator::Iterator::try_fold(core::ops::range::Range&lt;usize&gt;*, tuple$&lt;&gt;, core::iter::traits::iterator::Iterator::any::check::closure_env$0 (1,511,154 samples, 71.72%)</title><rect x="0.5324%" y="325" width="71.7214%" height="15" fill="rgb(250,156,29)" fg:x="11217" fg:w="1511154"/><text x="0.7824%" y="335.50">dragon.exe`core::iter::traits::iterator::Iterator::try_fold(core::ops::range::Range&lt;usize&gt;*, tuple$&lt;&gt;, core::iter::trai..</text></g><g><title>dragon.exe`core::iter::traits::iterator::Iterator::any::check::closure$0(core::iter::traits::iterator::Iterator::any::check::closure_env$0&lt;usize,renderbender::shapes::mesh::impl$1::occluded::closure_env$1&gt;*, tuple$ (1,398,770 samples, 66.39%)</title><rect x="5.8663%" y="309" width="66.3875%" height="15" fill="rgb(216,193,19)" fg:x="123601" fg:w="1398770"/><text x="6.1163%" y="319.50">dragon.exe`core::iter::traits::iterator::Iterator::any::check::closure$0(core::iter::traits::iterator::Iterato..</text></g><g><title>dragon.exe`renderbender::shapes::mesh::impl$1::occluded::closure$1 (1,398,770 samples, 66.39%)</title><rect x="5.8663%" y="293" width="66.3875%" height="15" fill="rgb(216,135,14)" fg:x="123601" fg:w="1398770"/><text x="6.1163%" y="303.50">dragon.exe`renderbender::shapes::mesh::impl$1::occluded::closure$1</text></g><g><title>dragon.exe`renderbender::shapes::triangle::Triangle::hit (1,397,095 samples, 66.31%)</title><rect x="5.9458%" y="277" width="66.3080%" height="15" fill="rgb(241,47,5)" fg:x="125276" fg:w="1397095"/><text x="6.1958%" y="287.50">dragon.exe`renderbender::shapes::triangle::Triangle::hit</text></g><g><title>dragon.exe`renderbender::shapes::mesh::Mesh::triangle (576,759 samples, 27.37%)</title><rect x="44.8800%" y="261" width="27.3738%" height="15" fill="rgb(233,42,35)" fg:x="945612" fg:w="576759"/><text x="45.1300%" y="271.50">dragon.exe`renderbender::shapes::mesh::Mesh:..</text></g><g><title>dragon.exe`renderbender::shapes::triangle::Triangle::new (352,651 samples, 16.74%)</title><rect x="55.5165%" y="245" width="16.7373%" height="15" fill="rgb(231,13,6)" fg:x="1169720" fg:w="352651"/><text x="55.7665%" y="255.50">dragon.exe`renderbender::s..</text></g><g><title>dragon.exe`glam::f32::vec3::impl$50::sub (141,033 samples, 6.69%)</title><rect x="65.5602%" y="229" width="6.6936%" height="15" fill="rgb(207,181,40)" fg:x="1381338" fg:w="141033"/><text x="65.8102%" y="239.50">dragon.ex..</text></g><g><title>dragon.exe`core::ops::arith::impl$77::sub (59,887 samples, 2.84%)</title><rect x="69.4115%" y="213" width="2.8423%" height="15" fill="rgb(254,173,49)" fg:x="1462484" fg:w="59887"/><text x="69.6615%" y="223.50">dr..</text></g><g><title>dragon.exe`core::iter::range::impl$6::next(core::ops::range::Range (3,420 samples, 0.16%)</title><rect x="72.3374%" y="293" width="0.1623%" height="15" fill="rgb(221,1,38)" fg:x="1524133" fg:w="3420"/><text x="72.5874%" y="303.50"></text></g><g><title>dragon.exe`core::iter::range::impl$5::spec_next(core::ops::range::Range (3,420 samples, 0.16%)</title><rect x="72.3374%" y="277" width="0.1623%" height="15" fill="rgb(206,124,46)" fg:x="1524133" fg:w="3420"/><text x="72.5874%" y="287.50"></text></g><g><title>dragon.exe`core::cmp::impls::impl$58::lt (3,420 samples, 0.16%)</title><rect x="72.3374%" y="261" width="0.1623%" height="15" fill="rgb(249,21,11)" fg:x="1524133" fg:w="3420"/><text x="72.5874%" y="271.50"></text></g><g><title>dragon.exe`alloc::vec::impl$9::deref(alloc::vec::Vec (2,314 samples, 0.11%)</title><rect x="73.6647%" y="261" width="0.1098%" height="15" fill="rgb(222,201,40)" fg:x="1552098" fg:w="2314"/><text x="73.9147%" y="271.50"></text></g><g><title>dragon.exe`core::slice::index::impl$2::index(unsigned long long, ref$&lt;slice2$ (2,314 samples, 0.11%)</title><rect x="73.6647%" y="245" width="0.1098%" height="15" fill="rgb(235,61,29)" fg:x="1552098" fg:w="2314"/><text x="73.9147%" y="255.50"></text></g><g><title>dragon.exe`alloc::vec::impl$14::index(alloc::vec::Vec (14,151 samples, 0.67%)</title><rect x="73.6647%" y="277" width="0.6716%" height="15" fill="rgb(219,207,3)" fg:x="1552098" fg:w="14151"/><text x="73.9147%" y="287.50"></text></g><g><title>dragon.exe`core::slice::index::impl$0::index(ref$&lt;slice2$ (11,837 samples, 0.56%)</title><rect x="73.7745%" y="261" width="0.5618%" height="15" fill="rgb(222,56,46)" fg:x="1554412" fg:w="11837"/><text x="74.0245%" y="271.50"></text></g><g><title>dragon.exe`core::slice::index::impl$2::index(unsigned long long, ref$&lt;slice2$ (11,837 samples, 0.56%)</title><rect x="73.7745%" y="245" width="0.5618%" height="15" fill="rgb(239,76,54)" fg:x="1554412" fg:w="11837"/><text x="74.0245%" y="255.50"></text></g><g><title>dragon.exe`alloc::vec::impl$14::index(alloc::vec::Vec&lt;array$ (3,346 samples, 0.16%)</title><rect x="74.3363%" y="277" width="0.1588%" height="15" fill="rgb(231,124,27)" fg:x="1566249" fg:w="3346"/><text x="74.5863%" y="287.50"></text></g><g><title>dragon.exe`alloc::vec::impl$9::deref(alloc::vec::Vec&lt;array$ (3,346 samples, 0.16%)</title><rect x="74.3363%" y="261" width="0.1588%" height="15" fill="rgb(249,195,6)" fg:x="1566249" fg:w="3346"/><text x="74.5863%" y="271.50"></text></g><g><title>dragon.exe`core::slice::index::impl$2::index(unsigned long long, ref$&lt;slice2$&lt;array$ (3,343 samples, 0.16%)</title><rect x="74.3364%" y="245" width="0.1587%" height="15" fill="rgb(237,174,47)" fg:x="1566252" fg:w="3343"/><text x="74.5864%" y="255.50"></text></g><g><title>dragon.exe`core::ops::arith::impl$141::mul (14,351 samples, 0.68%)</title><rect x="75.2272%" y="229" width="0.6811%" height="15" fill="rgb(206,201,31)" fg:x="1585020" fg:w="14351"/><text x="75.4772%" y="239.50"></text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::normalize (51,005 samples, 2.42%)</title><rect x="75.2164%" y="261" width="2.4208%" height="15" fill="rgb(231,57,52)" fg:x="1584792" fg:w="51005"/><text x="75.4664%" y="271.50">dr..</text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::length_recip (51,005 samples, 2.42%)</title><rect x="75.2164%" y="245" width="2.4208%" height="15" fill="rgb(248,177,22)" fg:x="1584792" fg:w="51005"/><text x="75.4664%" y="255.50">dr..</text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::length (36,426 samples, 1.73%)</title><rect x="75.9083%" y="229" width="1.7288%" height="15" fill="rgb(215,211,37)" fg:x="1599371" fg:w="36426"/><text x="76.1583%" y="239.50"></text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::dot (36,426 samples, 1.73%)</title><rect x="75.9083%" y="213" width="1.7288%" height="15" fill="rgb(241,128,51)" fg:x="1599371" fg:w="36426"/><text x="76.1583%" y="223.50"></text></g><g><title>dragon.exe`std::f32::impl$0::sqrt (19,879 samples, 0.94%)</title><rect x="76.6936%" y="197" width="0.9435%" height="15" fill="rgb(227,165,31)" fg:x="1615918" fg:w="19879"/><text x="76.9436%" y="207.50"></text></g><g><title>dragon.exe`core::f32::math::sqrt (19,879 samples, 0.94%)</title><rect x="76.6936%" y="181" width="0.9435%" height="15" fill="rgb(228,167,24)" fg:x="1615918" fg:w="19879"/><text x="76.9436%" y="191.50"></text></g><g><title>dragon.exe`renderbender::shapes::mesh::Mesh::triangle (148,708 samples, 7.06%)</title><rect x="72.4997%" y="293" width="7.0579%" height="15" fill="rgb(228,143,12)" fg:x="1527553" fg:w="148708"/><text x="72.7497%" y="303.50">dragon.ex..</text></g><g><title>dragon.exe`renderbender::shapes::triangle::Triangle::new (106,666 samples, 5.06%)</title><rect x="74.4951%" y="277" width="5.0625%" height="15" fill="rgb(249,149,8)" fg:x="1569595" fg:w="106666"/><text x="74.7451%" y="287.50">dragon..</text></g><g><title>dragon.exe`glam::f32::vec3::impl$50::sub (40,464 samples, 1.92%)</title><rect x="77.6371%" y="261" width="1.9205%" height="15" fill="rgb(243,35,44)" fg:x="1635797" fg:w="40464"/><text x="77.8871%" y="271.50">d..</text></g><g><title>dragon.exe`core::ops::arith::impl$77::sub (17,434 samples, 0.83%)</title><rect x="78.7302%" y="245" width="0.8274%" height="15" fill="rgb(246,89,9)" fg:x="1658827" fg:w="17434"/><text x="78.9802%" y="255.50"></text></g><g><title>dragon.exe`renderbender::shapes::mesh::impl$1::hit::closure$0 (2,379 samples, 0.11%)</title><rect x="79.5576%" y="293" width="0.1129%" height="15" fill="rgb(233,213,13)" fg:x="1676261" fg:w="2379"/><text x="79.8076%" y="303.50"></text></g><g><title>dragon.exe`core::f32::impl$0::abs (8,503 samples, 0.40%)</title><rect x="94.7914%" y="277" width="0.4036%" height="15" fill="rgb(233,141,41)" fg:x="1997233" fg:w="8503"/><text x="95.0414%" y="287.50"></text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::cross (35,003 samples, 1.66%)</title><rect x="95.1949%" y="277" width="1.6613%" height="15" fill="rgb(239,167,4)" fg:x="2005736" fg:w="35003"/><text x="95.4449%" y="287.50"></text></g><g><title>dragon.exe`glam::f32::vec3::Vec3::dot (39,271 samples, 1.86%)</title><rect x="96.8562%" y="277" width="1.8639%" height="15" fill="rgb(209,217,16)" fg:x="2040739" fg:w="39271"/><text x="97.1062%" y="287.50">d..</text></g><g><title>dragon.exe`glam::f32::vec3::impl$50::sub (7,130 samples, 0.34%)</title><rect x="98.7201%" y="277" width="0.3384%" height="15" fill="rgb(219,88,35)" fg:x="2080010" fg:w="7130"/><text x="98.9701%" y="287.50"></text></g><g><title>dragon.exe`core::ops::arith::impl$77::sub (7,130 samples, 0.34%)</title><rect x="98.7201%" y="261" width="0.3384%" height="15" fill="rgb(220,193,23)" fg:x="2080010" fg:w="7130"/><text x="98.9701%" y="271.50"></text></g><g><title>dragon.exe`renderbender::shapes::mesh::impl$1::hit (584,577 samples, 27.74%)</title><rect x="72.2539%" y="325" width="27.7448%" height="15" fill="rgb(230,90,52)" fg:x="1522374" fg:w="584577"/><text x="72.5039%" y="335.50">dragon.exe`renderbender::shapes::mesh::impl$1..</text></g><g><title>dragon.exe`renderbender::shapes::bvh::nearest(core::ops::range::Range (584,575 samples, 27.74%)</title><rect x="72.2540%" y="309" width="27.7447%" height="15" fill="rgb(252,106,19)" fg:x="1522376" fg:w="584575"/><text x="72.5040%" y="319.50">dragon.exe`renderbender::shapes::bvh::nearest..</text></g><g><title>dragon.exe`renderbender::shapes::triangle::Triangle::hit (428,311 samples, 20.33%)</title><rect x="79.6705%" y="293" width="20.3282%" height="15" fill="rgb(206,74,20)" fg:x="1678640" fg:w="428311"/><text x="79.9205%" y="303.50">dragon.exe`renderbender::shapes:..</text></g><g><title>dragon.exe`renderbender::ray::Ray::origin (19,810 samples, 0.94%)</title><rect x="99.0585%" y="277" width="0.9402%" height="15" fill="rgb(230,138,44)" fg:x="2087141" fg:w="19810"/><text x="99.3085%" y="287.50"></text></g><g><title>dragon.exe`renderbender::render::render (2,095,764 samples, 99.47%)</title><rect x="0.5312%" y="437" width="99.4678%" height="15" fill="rgb(235,182,43)" fg:x="11193" fg:w="2095764"/><text x="0.7812%" y="447.50">dragon.exe`renderbender::render::render</text></g><g><title>dragon.exe`renderbender::render::render::closure$0 (2,095,764 samples, 99.47%)</title><rect x="0.5312%" y="421" width="99.4678%" height="15" fill="rgb(242,16,51)" fg:x="11193" fg:w="2095764"/><text x="0.7812%" y="431.50">dragon.exe`renderbender::render::render::closure$0</text></g><g><title>dragon.exe`renderbender::scene::Scene::nearest_hit (584,586 samples, 27.75%)</title><rect x="72.2538%" y="405" width="27.7452%" height="15" fill="rgb(248,9,4)" fg:x="1522371" fg:w="584586"/><text x="72.5038%" y="415.50">dragon.exe`renderbender::scene::Scene::neares..</text></g><g><title>dragon.exe`core::iter::traits::iterator::Iterator::min_by(core::iter::adapters::filter_map::FilterMap&lt;core::slice::iter::Iter&lt;alloc::boxed::Box&lt;dyn$ (584,586 samples, 27.75%)</title><rect x="72.2538%" y="389" width="27.7452%" height="15" fill="rgb(210,31,22)" fg:x="1522371" fg:w="584586"/><text x="72.5038%" y="399.50">dragon.exe`core::iter::traits::iterator::Iter..</text></g><g><title>dragon.exe`core::iter::traits::iterator::Iterator::reduce(core::iter::adapters::filter_map::FilterMap&lt;core::slice::iter::Iter&lt;alloc::boxed::Box&lt;dyn$&lt;renderbender::shapes::Shape&gt;,alloc::alloc::Global&gt; &gt;,renderbender::scene::impl$0::nearest_hit::closure_env$0&gt;, core::iter::traits::iterator::Iterator::min_by::fold::closure_env$0 (584,586 samples, 27.75%)</title><rect x="72.2538%" y="373" width="27.7452%" height="15" fill="rgb(239,54,39)" fg:x="1522371" fg:w="584586"/><text x="72.5038%" y="383.50">dragon.exe`core::iter::traits::iterator::Iter..</text></g><g><title>dragon.exe`core::iter::adapters::filter_map::impl$2::next(core::iter::adapters::filter_map::FilterMap&lt;core::slice::iter::Iter&lt;alloc::boxed::Box&lt;dyn$ (584,584 samples, 27.75%)</title><rect x="72.2539%" y="357" width="27.7451%" height="15" fill="rgb(230,99,41)" fg:x="1522373" fg:w="584584"/><text x="72.5039%" y="367.50">dragon.exe`core::iter::adapters::filter_map::..</text></g><g><title>dragon.exe`core::slice::iter::impl$171::find_map(core::slice::iter::Iter&lt;alloc::boxed::Box&lt;dyn$ (584,584 samples, 27.75%)</title><rect x="72.2539%" y="341" width="27.7451%" height="15" fill="rgb(253,106,12)" fg:x="1522373" fg:w="584584"/><text x="72.5039%" y="351.50">dragon.exe`core::slice::iter::impl$171::find_..</text></g><g><title>dragon.exe`std::panic::catch_unwind (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="597" width="99.9987%" height="15" fill="rgb(213,46,41)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="607.50">dragon.exe`std::panic::catch_unwind</text></g><g><title>dragon.exe`std::panicking::catch_unwind (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="581" width="99.9987%" height="15" fill="rgb(215,133,35)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="591.50">dragon.exe`std::panicking::catch_unwind</text></g><g><title>dragon.exe`std::panicking::catch_unwind::do_call (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="565" width="99.9987%" height="15" fill="rgb(213,28,5)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="575.50">dragon.exe`std::panicking::catch_unwind::do_call</text></g><g><title>dragon.exe`core::ops::function::impls::impl$2::call_once (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="549" width="99.9987%" height="15" fill="rgb(215,77,49)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="559.50">dragon.exe`core::ops::function::impls::impl$2::call_once</text></g><g><title>dragon.exe`std::rt::lang_start::closure$0&lt;enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$&lt;core::error::Error&gt;,alloc::alloc::Global&gt; &gt; &gt; &gt;(std::rt::lang_start::closure_env$0&lt;enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$ (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="533" width="99.9987%" height="15" fill="rgb(248,100,22)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="543.50">dragon.exe`std::rt::lang_start::closure$0&lt;enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$&lt;core::error::Error&gt;,alloc::alloc::Global&gt; &gt; &gt; &gt;(std::rt::lang_sta..</text></g><g><title>dragon.exe`std::process::impl$62::report(enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$ (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="517" width="99.9987%" height="15" fill="rgb(208,67,9)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="527.50">dragon.exe`std::process::impl$62::report(enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$</text></g><g><title>dragon.exe`std::sys::backtrace::__rust_begin_short_backtrace&lt;enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$&lt;core::error::Error&gt;,alloc::alloc::Global&gt; &gt; &gt; (*)(),enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$&lt;core::error::Error&gt;,alloc::alloc::Global&gt; &gt; &gt; &gt;(enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$&lt;core::error::Error&gt;,alloc::alloc::Global&gt; &gt; &gt; (*) (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="501" width="99.9987%" height="15" fill="rgb(219,133,21)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="511.50">dragon.exe`std::sys::backtrace::__rust_begin_short_backtrace&lt;enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$&lt;core::error::Error&gt;,alloc::alloc::Global&gt; &gt; &gt; ..</text></g><g><title>dragon.exe`core::ops::function::FnOnce::call_once(enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$&lt;core::error::Error&gt;,alloc::alloc::Global&gt; &gt; &gt; (*) (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="485" width="99.9987%" height="15" fill="rgb(246,46,29)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="495.50">dragon.exe`core::ops::function::FnOnce::call_once(enum2$&lt;core::result::Result&lt;tuple$&lt;&gt;,alloc::boxed::Box&lt;dyn$&lt;core::error::Error&gt;,alloc::alloc::Global&gt; &gt; &gt; (*)</text></g><g><title>dragon.exe`dragon::main (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="469" width="99.9987%" height="15" fill="rgb(246,185,52)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="479.50">dragon.exe`dragon::main</text></g><g><title>dragon.exe`dragon::scan_benchmark::run (2,106,951 samples, 100.00%)</title><rect x="0.0003%" y="453" width="99.9987%" height="15" fill="rgb(252,136,11)" fg:x="7" fg:w="2106951"/><text x="0.2503%" y="463.50">dragon.exe`dragon::scan_benchmark::run</text></g><g><title>`0x7FF967599C6C (2,106,959 samples, 100.00%)</title><rect x="0.0000%" y="757" width="99.9991%" height="15" fill="rgb(219,138,53)" fg:x="0" fg:w="2106959"/><text x="0.2500%" y="767.50">`0x7FF967599C6C</text></g><g><title>`0x7FF965E3DDA7 (2,106,959 samples, 100.00%)</title><rect x="0.0000%" y="741" width="99.9991%" height="15" fill="rgb(211,51,23)" fg:x="0" fg:w="2106959"/><text x="0.2500%" y="751.50">`0x7FF965E3DDA7</text></g><g><title>dragon.exe`__scrt_common_main_seh() (2,106,956 samples, 100.00%)</title><rect x="0.0001%" y="725" width="99.9990%" height="15" fill="rgb(247,221,28)" fg:x="3" fg:w="2106956"/><text x="0.2501%" y="735.50">dragon.exe`__scrt_common_main_seh()</text></g><g><title>dragon.exe`invoke_main() (2,106,952 samples, 100.00%)</title><rect x="0.0003%" y="709" width="99.9988%" height="15" fill="rgb(251,222,45)" fg:x="7" fg:w="2106952"/><text x="0.2503%" y="719.50">dragon.exe`invoke_main()</text></g><g><title>dragon.exe`main (2,106,952 samples, 100.00%)</title><rect x="0.0003%" y="693" width="99.9988%" height="15" fill="rgb(217,162,53)" fg:x="7" fg:w="2106952"/><text x="0.2503%" y="703.50">dragon.exe`main</text></g><g><title>dragon.exe`std::rt::lang_start_internal (2,106,952 samples, 100.00%)</title><rect x="0.0003%" y="677" width="99.9988%" height="15" fill="rgb(229,93,14)" fg:x="7" fg:w="2106952"/><text x="0.2503%" y="687.50">dragon.exe`std::rt::lang_start_internal</text></g><g><title>dragon.exe`std::panic::catch_unwind (2,106,952 samples, 100.00%)</title><rect x="0.0003%" y="661" width="99.9988%" height="15" fill="rgb(209,67,49)" fg:x="7" fg:w="2106952"/><text x="0.2503%" y="671.50">dragon.exe`std::panic::catch_unwind</text></g><g><title>dragon.exe`std::panicking::catch_unwind (2,106,952 samples, 100.00%)</title><rect x="0.0003%" y="645" width="99.9988%" height="15" fill="rgb(213,87,29)" fg:x="7" fg:w="2106952"/><text x="0.2503%" y="655.50">dragon.exe`std::panicking::catch_unwind</text></g><g><title>dragon.exe`std::panicking::catch_unwind::do_call (2,106,952 samples, 100.00%)</title><rect x="0.0003%" y="629" width="99.9988%" height="15" fill="rgb(205,151,52)" fg:x="7" fg:w="2106952"/><text x="0.2503%" y="639.50">dragon.exe`std::panicking::catch_unwind::do_call</text></g><g><title>dragon.exe`std::rt::lang_start_internal::closure$0 (2,106,952 samples, 100.00%)</title><rect x="0.0003%" y="613" width="99.9988%" height="15" fill="rgb(253,215,39)" fg:x="7" fg:w="2106952"/><text x="0.2503%" y="623.50">dragon.exe`std::rt::lang_start_internal::closure$0</text></g><g><title>all (2,106,978 samples, 100%)</title><rect x="0.0000%" y="773" width="100.0000%" height="15" fill="rgb(221,220,41)" fg:x="0" fg:w="2106978"/><text x="0.2500%" y="783.50"></text></g></svg></svg>
